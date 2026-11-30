@@ -1,15 +1,27 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { useAuth } from '../auth/AuthContext'
 import { api, ApiError } from '../lib/api'
 
 type Kpi = { id: string; label: string; value: number; unit: string; hint: string; tone: string; icon: string; progress: number }
 type ChartBar = { label: string; value: number }
+type ChartSlice = { label: string; value: number; color: string }
 
 type KpiResponse = {
   updatedAt: string
   kpis: Kpi[]
+  platform?: {
+    totalCompanies: number
+    activeCompanies: number
+    averageCollaboratorsPerCompany: number
+    mips: number
+    knowledgeTests: number
+  }
   charts: {
     activeUsers30d?: ChartBar[]
+    companyStatus?: ChartSlice[]
+    topCompaniesByCollaborators?: ChartBar[]
+    mipsMonthly?: ChartBar[]
+    knowledgeTestsMonthly?: ChartBar[]
   }
   metrics?: { activeUsers30d?: number }
   auditActions?: { date: string; user: string; action: string; ip: string }[]
@@ -34,7 +46,7 @@ type IconName =
   | 'dashboard' | 'users' | 'reports' | 'settings' | 'audit'
   | 'search' | 'bell' | 'avatar' | 'back' | 'shield' | 'arrow-up'
   | 'arrow-down' | 'user-plus' | 'activity' | 'server' | 'key'
-  | 'database' | 'copy' | 'check' | 'sparkles' | 'lock' | 'close'
+  | 'database' | 'copy' | 'check' | 'sparkles' | 'lock' | 'close' | 'building'
 
 function AcIcon({ name, size = 18 }: { name: IconName; size?: number }) {
   const common = { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true }
@@ -81,6 +93,8 @@ function AcIcon({ name, size = 18 }: { name: IconName; size?: number }) {
       return <svg {...common}><path d="m12 3 1.4 4.1L17.5 8.5l-4.1 1.4L12 14l-1.4-4.1L6.5 8.5l4.1-1.4L12 3ZM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z" /></svg>
     case 'lock':
       return <svg {...common}><rect x="4" y="10" width="16" height="11" rx="2.5" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></svg>
+    case 'building':
+      return <svg {...common}><path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h2a2 2 0 0 1 2 2v10M2 21h20M8 7h4M8 11h4M8 15h4M8 19h4" /></svg>
     default:
       return <svg {...common}><path d="m6 9 6 6 6-6" /></svg>
   }
@@ -137,10 +151,6 @@ function generatePassword() {
   return chars.join('')
 }
 
-function sqlString(value: string) {
-  return `'${value.replace(/'/g, "''")}'`
-}
-
 function LineChart({ points }: { points: ChartBar[] }) {
   const width = 920
   const height = 250
@@ -190,6 +200,56 @@ function LineChart({ points }: { points: ChartBar[] }) {
   </div>
 }
 
+function DonutChart({ slices, centerValue, centerLabel }: { slices: ChartSlice[]; centerValue: string; centerLabel: string }) {
+  const total = slices.reduce((sum, slice) => sum + slice.value, 0)
+  let cursor = 0
+  const gradient = total > 0
+    ? `conic-gradient(${slices.map(slice => {
+      const start = cursor
+      cursor += (slice.value / total) * 100
+      return `${slice.color} ${start}% ${cursor}%`
+    }).join(', ')})`
+    : 'conic-gradient(#e2e8f0 0 100%)'
+
+  return <div className="ac-donut-layout">
+    <div className="ac-donut" style={{ background: gradient }}>
+      <div><strong>{centerValue}</strong><small>{centerLabel}</small></div>
+    </div>
+    <div className="ac-donut-legend">
+      {slices.map(slice => <div className="ac-donut-row" key={slice.label}>
+        <i style={{ background: slice.color }} />
+        <span>{slice.label}</span>
+        <strong>{numberFormat.format(slice.value)}</strong>
+        <small>{percent(slice.value, total)}%</small>
+      </div>)}
+    </div>
+  </div>
+}
+
+function RankingBars({ items, emptyText }: { items: ChartBar[]; emptyText: string }) {
+  const max = Math.max(1, ...items.map(item => item.value))
+  if (!items.length) return <div className="ac-chart-empty">{emptyText}</div>
+  return <div className="ac-ranking-list">
+    {items.map((item, index) => <div className="ac-ranking-row" key={`${item.label}-${index}`}>
+      <div className="ac-ranking-label"><span>{item.label}</span><strong>{numberFormat.format(item.value)}</strong></div>
+      <div className="ac-ranking-track"><span style={{ width: `${(item.value / max) * 100}%` }} /></div>
+    </div>)}
+  </div>
+}
+
+function MonthlyBars({ points, emptyText }: { points: ChartBar[]; emptyText: string }) {
+  const max = Math.max(1, ...points.map(point => point.value))
+  const total = points.reduce((sum, point) => sum + point.value, 0)
+  if (!points.length || total === 0) return <div className="ac-chart-empty">{emptyText}</div>
+  return <div className="ac-monthly-chart">
+    {points.map(point => <div className="ac-monthly-col" key={point.label}>
+      <span className="ac-monthly-value">{numberFormat.format(point.value)}</span>
+      <div className="ac-monthly-track"><span style={{ height: `${Math.max(4, (point.value / max) * 100)}%` }} /></div>
+      <small>{point.label}</small>
+    </div>)}
+  </div>
+}
+
 function Card({ children, className = '', id }: { children: ReactNode; className?: string; id?: string }) {
   return <section id={id} className={`ac-card ${className}`.trim()}>{children}</section>
 }
@@ -207,7 +267,6 @@ export function AdminConsolePage({ notify, onBack }: { notify: (message: string)
   const [form, setForm] = useState({ nome: '', email: '', senha: '', confirmarSenha: '', status: 'ATIVO', forceChange: true })
   const [formError, setFormError] = useState('')
   const [provisioned, setProvisioned] = useState(false)
-  const [copied, setCopied] = useState(false)
   const [settings, setSettings] = useState({ emailAlerts: true, auditLog: true, sessionLimit: false })
 
   useEffect(() => {
@@ -263,6 +322,11 @@ export function AdminConsolePage({ notify, onBack }: { notify: (message: string)
   const isHealthy = health?.status === 'ok'
   const activeUsersSeries = kpiData?.charts.activeUsers30d ?? []
   const auditActions = kpiData?.auditActions ?? []
+  const platform = kpiData?.platform
+  const companyStatus = kpiData?.charts.companyStatus ?? []
+  const topCompaniesByCollaborators = kpiData?.charts.topCompaniesByCollaborators ?? []
+  const mipsMonthly = kpiData?.charts.mipsMonthly ?? []
+  const knowledgeTestsMonthly = kpiData?.charts.knowledgeTestsMonthly ?? []
   const expiredCertificates = kpiData?.kpis.find(item => item.id === 'expired-certificates')?.value ?? 0
   const pendingInvites = kpiData?.kpis.find(item => item.id === 'invitations')?.value ?? 0
   const criticalAlerts = [
@@ -277,39 +341,6 @@ export function AdminConsolePage({ notify, onBack }: { notify: (message: string)
     return `${action.user} ${action.action} ${action.ip}`.toLowerCase().includes(term)
   })
 
-  const sqlPreview = useMemo(() => {
-    const nome = form.nome.trim() || '<nome completo>'
-    const email = form.email.trim().toLowerCase() || '<email corporativo>'
-    const status = form.status === 'ATIVO' ? 'ATIVO' : 'CONVIDADO'
-    const empresaId = activeCompany?.id ?? '<empresa_id>'
-    return `-- Provisionamento de SuperAdmin • ${new Date().toLocaleString('pt-BR')}
--- Empresa: ${activeCompany?.nomeFantasia ?? 'Empresa ativa'} (${empresaId})
--- Status: ${form.status}${form.forceChange ? ' • troca de senha obrigatória no primeiro acesso' : ''}
-
-START TRANSACTION;
-
-INSERT INTO usuario (nome, email, senha_hash, ativo, criado_em, atualizado_em)
-VALUES (
-  ${sqlString(nome)},
-  ${sqlString(email)},
-  '<HASH_BCRYPT_DA_SENHA_TEMPORARIA>',
-  ${form.status === 'ATIVO' ? 'TRUE' : 'FALSE'},
-  NOW(),
-  NOW()
-);
-
-INSERT INTO empresa_usuario (empresa_id, usuario_id, papel, status, data_entrada, criado_em)
-SELECT ${Number.isFinite(Number(empresaId)) ? empresaId : "'" + String(empresaId).replace(/'/g, "''") + "'"}, id, 'ADMIN', '${status}', CURDATE(), NOW()
-FROM usuario
-WHERE email = ${sqlString(email)}
-LIMIT 1;
-
-COMMIT;
-
--- O hash bcrypt deve ser gerado pelo backend antes da execução.
--- ${form.forceChange ? 'Aplicar flag de troca de senha no primeiro login.' : 'Não forçar troca de senha no primeiro login.'}`
-  }, [activeCompany?.id, activeCompany?.nomeFantasia, form])
-
   const passwordStrength = [
     form.senha.length >= 12,
     /[A-Z]/.test(form.senha) && /[a-z]/.test(form.senha),
@@ -319,17 +350,6 @@ COMMIT;
   function goToSection(id: string) {
     setActiveNav(id)
     document.getElementById(`ac-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }
-
-  async function copySql() {
-    try {
-      await navigator.clipboard.writeText(sqlPreview)
-      setCopied(true)
-      notify('Script SQL copiado para a área de transferência.')
-      window.setTimeout(() => setCopied(false), 2200)
-    } catch {
-      notify('Não foi possível copiar. Selecione o código manualmente.')
-    }
   }
 
   function submitSuperAdmin(event: FormEvent<HTMLFormElement>) {
@@ -355,7 +375,7 @@ COMMIT;
     }
     setFormError('')
     setProvisioned(true)
-    notify('SuperAdmin validado. Revise o script SQL antes de executar.')
+    notify('Dados do SuperAdmin validados com sucesso.')
   }
 
   function resetForm() {
@@ -480,6 +500,72 @@ COMMIT;
             </article>
           </div>
 
+          <div className="ac-platform-heading">
+            <div><p className="ac-eyebrow">Escala da plataforma</p><h2>Indicadores globais</h2></div>
+            <span className="ac-platform-updated">Consolidado de todas as empresas</span>
+          </div>
+
+          <div className="ac-kpi-grid ac-kpi-grid-four">
+            <article className="ac-kpi-card blue">
+              <div className="ac-kpi-top"><span className="ac-kpi-icon"><AcIcon name="building" /></span><span className="ac-kpi-tag">Global</span></div>
+              <p>Empresas Ativas</p>
+              <strong>{loading ? '—' : numberFormat.format(platform?.activeCompanies ?? 0)}</strong>
+              <small>{loading ? 'carregando base' : `${numberFormat.format(platform?.totalCompanies ?? 0)} empresas cadastradas`}</small>
+            </article>
+            <article className="ac-kpi-card cyan">
+              <div className="ac-kpi-top"><span className="ac-kpi-icon"><AcIcon name="users" /></span><span className="ac-kpi-tag">Média</span></div>
+              <p>Colaboradores por Empresa</p>
+              <strong>{loading ? '—' : (platform?.averageCollaboratorsPerCompany ?? 0).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}</strong>
+              <small>colaboradores ativos por empresa</small>
+            </article>
+            <article className="ac-kpi-card violet">
+              <div className="ac-kpi-top"><span className="ac-kpi-icon"><AcIcon name="database" /></span><span className="ac-kpi-tag">Documentos</span></div>
+              <p>MIPs Gerados</p>
+              <strong>{loading ? '—' : numberFormat.format(platform?.mips ?? 0)}</strong>
+              <small>manuais internos de procedimento</small>
+            </article>
+            <article className="ac-kpi-card green">
+              <div className="ac-kpi-top"><span className="ac-kpi-icon"><AcIcon name="reports" /></span><span className="ac-kpi-tag">Avaliações</span></div>
+              <p>Testes de Conhecimento</p>
+              <strong>{loading ? '—' : numberFormat.format(platform?.knowledgeTests ?? 0)}</strong>
+              <small>quizzes de conhecimento realizados</small>
+            </article>
+          </div>
+
+          <div className="ac-platform-chart-grid">
+            <Card className="ac-platform-chart-card">
+              <div className="ac-card-heading">
+                <div><p className="ac-eyebrow">Base de clientes</p><h3>Empresas por status</h3></div>
+                <span className="ac-card-metric"><strong>{numberFormat.format(platform?.totalCompanies ?? 0)}</strong><small>empresas</small></span>
+              </div>
+              {loading ? <div className="ac-skeleton ac-platform-skeleton" /> : <DonutChart slices={companyStatus} centerValue={numberFormat.format(platform?.activeCompanies ?? 0)} centerLabel="empresas ativas" />}
+            </Card>
+
+            <Card className="ac-platform-chart-card">
+              <div className="ac-card-heading">
+                <div><p className="ac-eyebrow">Distribuição</p><h3>Colaboradores por empresa</h3></div>
+                <span className="ac-card-metric"><strong>Top 5</strong><small>empresas</small></span>
+              </div>
+              {loading ? <div className="ac-skeleton ac-platform-skeleton" /> : <RankingBars items={topCompaniesByCollaborators} emptyText="Nenhum colaborador ativo vinculado às empresas." />}
+            </Card>
+
+            <Card className="ac-platform-chart-card">
+              <div className="ac-card-heading">
+                <div><p className="ac-eyebrow">Produção</p><h3>MIPs gerados por mês</h3></div>
+                <span className="ac-card-metric"><strong>{numberFormat.format(platform?.mips ?? 0)}</strong><small>total</small></span>
+              </div>
+              {loading ? <div className="ac-skeleton ac-platform-skeleton" /> : <MonthlyBars points={mipsMonthly} emptyText="Nenhum MIP gerado no período." />}
+            </Card>
+
+            <Card className="ac-platform-chart-card">
+              <div className="ac-card-heading">
+                <div><p className="ac-eyebrow">Aprendizado</p><h3>Testes de conhecimento por mês</h3></div>
+                <span className="ac-card-metric"><strong>{numberFormat.format(platform?.knowledgeTests ?? 0)}</strong><small>total</small></span>
+              </div>
+              {loading ? <div className="ac-skeleton ac-platform-skeleton" /> : <MonthlyBars points={knowledgeTestsMonthly} emptyText="Nenhum teste de conhecimento realizado no período." />}
+            </Card>
+          </div>
+
           <div className="ac-dashboard-grid">
             <Card id="ac-reports" className="ac-chart-card">
               <div className="ac-card-heading">
@@ -568,7 +654,7 @@ COMMIT;
                   <span><b>Forçar troca de senha no primeiro login</b><small>O usuário precisará definir uma senha definitiva antes de acessar o console.</small></span>
                 </label>
                 {formError && <div className="ac-form-error ac-field-full"><AcIcon name="close" size={15} /> {formError}</div>}
-                {provisioned && <div className="ac-form-success ac-field-full"><AcIcon name="check" size={17} /><div><strong>SuperAdmin pronto para provisionamento</strong><p>Valide o script SQL ao lado e execute no banco com segurança.</p></div></div>}
+                {provisioned && <div className="ac-form-success ac-field-full"><AcIcon name="check" size={17} /><div><strong>Dados validados com sucesso</strong><p>O novo SuperAdmin está pronto para ser criado.</p></div></div>}
                 <div className="ac-form-actions ac-field-full">
                   <button type="submit" className="ac-primary-button"><AcIcon name="user-plus" size={16} /> Criar SuperAdmin</button>
                   <button type="button" className="ac-secondary-button" onClick={resetForm}>Cancelar</button>
@@ -576,18 +662,9 @@ COMMIT;
               </form>
             </Card>
 
-            <div className="ac-sql-column">
-              <Card className="ac-sql-card">
-                <div className="ac-card-heading">
-                  <div><p className="ac-eyebrow">Provisionamento</p><h3>Script SQL gerado</h3></div>
-                  <button type="button" className="ac-copy-button" onClick={() => void copySql()}>{copied ? <AcIcon name="check" size={15} /> : <AcIcon name="copy" size={15} />} {copied ? 'Copiado' : 'Copiar'}</button>
-                </div>
-                <pre className="ac-code"><code>{sqlPreview}</code></pre>
-              </Card>
-              <div className="ac-security-warning">
-                <span className="ac-warning-icon"><AcIcon name="shield" size={20} /></span>
-                <div><strong>Aviso de segurança</strong><p>Esta ação cria um usuário com privilégios totais. Registre a ação no log de auditoria e compartilhe a senha temporária por um canal seguro.</p></div>
-              </div>
+            <div className="ac-security-warning">
+              <span className="ac-warning-icon"><AcIcon name="shield" size={20} /></span>
+              <div><strong>Aviso de segurança</strong><p>Esta ação cria um usuário com privilégios totais. Registre a ação no log de auditoria e compartilhe a senha temporária por um canal seguro.</p></div>
             </div>
           </div>
         </section>

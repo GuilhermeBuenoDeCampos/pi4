@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { Op } from 'sequelize'
 import {
-  Atribuicao, AvaliacaoPratica, AvaliacaoQuiz, EmpresaUsuario,
+  Atribuicao, AvaliacaoPratica, AvaliacaoQuiz, Empresa, EmpresaUsuario,
   HistoricoVisualizacao, Material, Notificacao, Progresso, Trilha, Usuario,
 } from '../models/index.js'
 import { requireAuth, requireCompany, requireRole } from '../auth/middleware.js'
@@ -183,6 +183,32 @@ router.get(
     const conformity = ratio(applicableItems.filter(item => item.status === 'CONFORME').length, applicableItems.length)
     const certificates = await certificateNumbers(empresaId, expiresSoon)
 
+    const [companyRows, activeMembershipRows, mipRows, knowledgeTestRows] = await Promise.all([
+      Empresa.findAll({ attributes: ['id', 'nomeFantasia', 'ativa'], raw: true }) as unknown as { id: bigint | string | number; nomeFantasia: string; ativa: boolean }[],
+      EmpresaUsuario.findAll({ where: { status: 'ATIVO' }, attributes: ['empresaId'], raw: true }) as unknown as { empresaId: bigint | string | number }[],
+      Material.findAll({ where: { tipo: 'MIP' }, attributes: ['criadoEm'], raw: true }) as unknown as { criadoEm: Date }[],
+      AvaliacaoQuiz.findAll({ attributes: ['criadoEm'], raw: true }) as unknown as { criadoEm: Date }[],
+    ])
+    const totalCompanies = companyRows.length
+    const activeCompanies = companyRows.filter(company => company.ativa).length
+    const averageCollaboratorsPerCompany = activeCompanies > 0
+      ? Math.round((activeMembershipRows.length / activeCompanies) * 10) / 10
+      : 0
+    const membersByCompany = new Map<string, number>()
+    for (const membership of activeMembershipRows) {
+      const key = String(membership.empresaId)
+      membersByCompany.set(key, (membersByCompany.get(key) ?? 0) + 1)
+    }
+    const topCompaniesByCollaborators: ChartBar[] = companyRows
+      .map(company => ({ label: company.nomeFantasia, value: membersByCompany.get(String(company.id)) ?? 0 }))
+      .filter(company => company.value > 0)
+      .sort((left, right) => right.value - left.value)
+      .slice(0, 5)
+    const companyStatus: ChartSlice[] = [
+      { label: 'Ativas', value: activeCompanies, color: '#10b981' },
+      { label: 'Inativas', value: totalCompanies - activeCompanies, color: '#cbd5e1' },
+    ]
+
     const activityStart = new Date(now)
     activityStart.setUTCHours(0, 0, 0, 0)
     activityStart.setUTCDate(activityStart.getUTCDate() - 29)
@@ -270,6 +296,14 @@ router.get(
       quizzes: quizzes.filter(item => monthKey(new Date(item.criadoEm)) === key).length,
       praticas: practicals.filter(item => monthKey(new Date(item.criadoEm)) === key).length,
     }))
+    const mipsMonthly: ChartBar[] = monthKeys.map(key => ({
+      label: monthLabel(key),
+      value: mipRows.filter(row => monthKey(new Date(row.criadoEm)) === key).length,
+    }))
+    const knowledgeTestsMonthly: ChartBar[] = monthKeys.map(key => ({
+      label: monthLabel(key),
+      value: knowledgeTestRows.filter(row => monthKey(new Date(row.criadoEm)) === key).length,
+    }))
 
     const [assignmentRows, trilhaRows] = await Promise.all([
       Atribuicao.findAll({ where: { empresaId }, attributes: ['trilhaId'], raw: true }) as unknown as { trilhaId: bigint | string | number }[],
@@ -292,17 +326,35 @@ router.get(
       { label: 'Vencidos', value: certificates.expired, color: '#c85a52' },
     ]
 
+    const baseCharts = {
+      assignmentStatus,
+      scoreDistribution,
+      monthlyEvaluations,
+      topAreas,
+      certificateHealth,
+      activeUsers30d,
+    }
+    const platformCharts = {
+      ...baseCharts,
+      companyStatus,
+      topCompaniesByCollaborators,
+      mipsMonthly,
+      knowledgeTestsMonthly,
+    }
+
     response.json({
       updatedAt: now.toISOString(),
       kpis,
-      charts: {
-        assignmentStatus,
-        scoreDistribution,
-        monthlyEvaluations,
-        topAreas,
-        certificateHealth,
-        activeUsers30d,
-      },
+      ...(request.auth?.papel === 'ADMIN' ? {
+        platform: {
+          totalCompanies,
+          activeCompanies,
+          averageCollaboratorsPerCompany,
+          mips: mipRows.length,
+          knowledgeTests: knowledgeTestRows.length,
+        },
+        charts: platformCharts,
+      } : { charts: baseCharts }),
       metrics: { activeUsers30d: activeUserIds.size },
       auditActions,
       engagement: { materialViews, notifications },

@@ -17,13 +17,13 @@ import { api, ApiError } from './lib/api'
 type Page = 'landing' | 'dashboard' | 'trainings' | 'course' | 'progress' | 'assessments' | 'certificates' | 'team-certificates' | 'admin-console' | 'admin-kpis' | 'notifications' | 'profile' | 'products' | 'pops' | 'mips' | 'history' | 'collaborators' | 'team-assessments'
 
 const managerNavItems: { id: Page; label: string; icon: string }[] = [
-  { id: 'admin-console', label: 'Administração', icon: '▦' },
   { id: 'admin-kpis', label: 'Indicadores (KPIs)', icon: '◫' },
   { id: 'collaborators', label: 'Colaboradores', icon: '☷' },
   { id: 'team-assessments', label: 'Avaliações da equipe', icon: '★' },
 ]
 
 const adminNavItems: { id: Page; label: string; icon: string }[] = [
+  { id: 'admin-console', label: 'Administração', icon: '▦' },
   { id: 'team-certificates', label: 'Validade dos certificados', icon: '◷' },
 ]
 
@@ -612,7 +612,7 @@ function PlatformApp({ initialPage = 'landing' }: { initialPage?: Page }) {
       return
     }
     if (next === 'admin-kpis') navigate('/admin/kpis')
-    if (next === 'admin-console') navigate('/admin/console')
+    if (next === 'admin-console') navigate('/superadmin')
     setPage(next)
   }
   const notify = (message: string) => {
@@ -624,7 +624,7 @@ function PlatformApp({ initialPage = 'landing' }: { initialPage?: Page }) {
     navigate('/login', true)
   }
 
-  if (page === 'admin-console' && canManage) {
+  if (page === 'admin-console' && activeCompany?.papel === 'ADMIN') {
     return <>
       <AdminConsolePage notify={notify} onBack={() => navigate('/dashboard')} />
       {toast && <div className="toast">{toast}</div>}
@@ -1935,6 +1935,26 @@ function Splash() {
   return <div className="auth-splash"><div className="brand">INFINITY<br /><span>CODE</span></div><p>Carregando sua sessão...</p></div>
 }
 
+function SuperAdminApp({ pathname }: { pathname: string }) {
+  const { companies, activeCompany, selectCompany } = useAuth()
+  const [switchFailed, setSwitchFailed] = useState(false)
+  const adminCompany = companies.find(company => company.papel === 'ADMIN')
+
+  useEffect(() => {
+    if (activeCompany?.papel === 'ADMIN' || !adminCompany || switchFailed) return
+    let alive = true
+    selectCompany(adminCompany.id).catch(() => {
+      if (alive) setSwitchFailed(true)
+    })
+    return () => { alive = false }
+  }, [activeCompany?.papel, adminCompany, selectCompany, switchFailed])
+
+  if (activeCompany?.papel === 'ADMIN') return <PlatformApp key={pathname} initialPage="admin-console" />
+  if (!adminCompany) return <Redirect to="/dashboard" />
+  if (switchFailed) return <Redirect to="/select-company" />
+  return <Splash />
+}
+
 function AppRouter() {
   const pathname = usePathname()
   const { user, companies, activeCompany, loading, canManage } = useAuth()
@@ -1961,6 +1981,11 @@ function AppRouter() {
   if (pathname === '/') return <PlatformApp initialPage="landing" />
 
   if (!user) return <Redirect to="/login" />
+
+  if (pathname === '/superadmin' || pathname === '/superadmin/dashboard') {
+    return <SuperAdminApp key={pathname} pathname={pathname} />
+  }
+
   if (!activeCompany && companies.length > 1) return <Redirect to="/select-company" />
 
   if (pathname === '/admin/collaborators/new') {
@@ -1973,10 +1998,7 @@ function AppRouter() {
     return <PlatformApp key={pathname} initialPage="admin-kpis" />
   }
 
-  if (pathname === '/admin/console') {
-    if (!canManage) return <Redirect to="/dashboard" />
-    return <PlatformApp key={pathname} initialPage="admin-console" />
-  }
+  if (pathname === '/admin/console') return <Redirect to="/superadmin" />
 
   return <PlatformApp key={pathname} initialPage="dashboard" />
 }
