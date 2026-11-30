@@ -10,17 +10,21 @@ import { ResetPasswordPage } from './pages/ResetPasswordPage'
 import { NewCollaboratorPage } from './pages/NewCollaboratorPage'
 import { RegisterCompanyPage } from './pages/RegisterCompanyPage'
 import { CollaboratorAssessmentsPage } from './pages/CollaboratorAssessmentsPage'
+import { AdminKpisPage } from './pages/AdminKpisPage'
+import { AdminConsolePage } from './pages/AdminConsolePage'
 import { api, ApiError } from './lib/api'
 
-type Page = 'landing' | 'dashboard' | 'admin-dashboard' | 'trainings' | 'course' | 'progress' | 'assessments' | 'certificates' | 'team-certificates' | 'notifications' | 'profile' | 'products' | 'pops' | 'mips' | 'history' | 'collaborators' | 'team-assessments'
+type Page = 'landing' | 'dashboard' | 'admin-dashboard' | 'trainings' | 'course' | 'progress' | 'assessments' | 'certificates' | 'team-certificates' | 'admin-console' | 'admin-kpis' | 'notifications' | 'profile' | 'products' | 'pops' | 'mips' | 'history' | 'collaborators' | 'team-assessments'
 
 const managerNavItems: { id: Page; label: string; icon: string }[] = [
+  { id: 'admin-kpis', label: 'Indicadores (KPIs)', icon: '◫' },
   { id: 'collaborators', label: 'Colaboradores', icon: '☷' },
   { id: 'team-assessments', label: 'Avaliações da equipe', icon: '★' },
 ]
 
 const adminNavItems: { id: Page; label: string; icon: string }[] = [
   { id: 'admin-dashboard', label: 'Dashboard', icon: '▣' },
+  { id: 'admin-console', label: 'Administração', icon: '▦' },
   { id: 'team-certificates', label: 'Validade dos certificados', icon: '◷' },
 ]
 
@@ -608,6 +612,8 @@ function PlatformApp({ initialPage = 'landing' }: { initialPage?: Page }) {
       navigate('/login')
       return
     }
+    if (next === 'admin-kpis') navigate('/admin/kpis')
+    if (next === 'admin-console') navigate('/superadmin')
     setPage(next)
   }
   const notify = (message: string) => {
@@ -617,6 +623,13 @@ function PlatformApp({ initialPage = 'landing' }: { initialPage?: Page }) {
   const handleLogout = async () => {
     await logout()
     navigate('/login', true)
+  }
+
+  if (page === 'admin-console' && activeCompany?.papel === 'ADMIN') {
+    return <>
+      <AdminConsolePage notify={notify} onBack={() => navigate('/dashboard')} />
+      {toast && <div className="toast">{toast}</div>}
+    </>
   }
 
   return (
@@ -633,6 +646,7 @@ function PlatformApp({ initialPage = 'landing' }: { initialPage?: Page }) {
         {page === 'assessments' && <Assessments notify={notify} />}
         {page === 'certificates' && <Certificates notify={notify} courses={courses} />}
         {page === 'team-certificates' && activeCompany?.papel === 'ADMIN' && <TeamCertificates />}
+        {page === 'admin-kpis' && canManage && <AdminKpisPage notify={notify} />}
         {page === 'notifications' && <Notifications notify={notify} />}
         {page === 'profile' && <Profile notify={notify} />}
         {page === 'products' && <Products notify={notify} canManage={canManage} />}
@@ -648,7 +662,7 @@ function PlatformApp({ initialPage = 'landing' }: { initialPage?: Page }) {
 }
 
 function pageTitle(page: Page, courseTitle?: string) {
-  const titles: Record<Page, string> = { landing: 'Infinity Code', dashboard: 'Dashboard do funcionário', 'admin-dashboard': 'Dashboard da gestão', trainings: 'Meus treinamentos', course: courseTitle ?? 'Detalhes do curso', progress: 'Meu progresso', assessments: 'Avaliações', certificates: 'Certificados', 'team-certificates': 'Validade dos certificados', notifications: 'Notificações', profile: 'Meu perfil', products: 'Fichas técnicas dos produtos', pops: 'Selecionar POP', mips: 'Manuais internos de procedimento', history: 'Histórico de visualizações', collaborators: 'Colaboradores', 'team-assessments': 'Avaliação dos colaboradores' }
+  const titles: Record<Page, string> = { landing: 'Infinity Code', dashboard: 'Dashboard do funcionário', 'admin-dashboard': 'Dashboard da gestão', trainings: 'Meus treinamentos', course: courseTitle ?? 'Detalhes do curso', progress: 'Meu progresso', assessments: 'Avaliações', certificates: 'Certificados', 'team-certificates': 'Validade dos certificados', 'admin-console': 'Console administrativo', 'admin-kpis': 'Indicadores de desempenho', notifications: 'Notificações', profile: 'Meu perfil', products: 'Fichas técnicas dos produtos', pops: 'Selecionar POP', mips: 'Manuais internos de procedimento', history: 'Histórico de visualizações', collaborators: 'Colaboradores', 'team-assessments': 'Avaliação dos colaboradores' }
   return titles[page]
 }
 
@@ -1954,6 +1968,26 @@ function Splash() {
   return <div className="auth-splash"><div className="brand">INFINITY<br /><span>CODE</span></div><p>Carregando sua sessão...</p></div>
 }
 
+function SuperAdminApp({ pathname }: { pathname: string }) {
+  const { companies, activeCompany, selectCompany } = useAuth()
+  const [switchFailed, setSwitchFailed] = useState(false)
+  const adminCompany = companies.find(company => company.papel === 'ADMIN')
+
+  useEffect(() => {
+    if (activeCompany?.papel === 'ADMIN' || !adminCompany || switchFailed) return
+    let alive = true
+    selectCompany(adminCompany.id).catch(() => {
+      if (alive) setSwitchFailed(true)
+    })
+    return () => { alive = false }
+  }, [activeCompany?.papel, adminCompany, selectCompany, switchFailed])
+
+  if (activeCompany?.papel === 'ADMIN') return <PlatformApp key={pathname} initialPage="admin-console" />
+  if (!adminCompany) return <Redirect to="/dashboard" />
+  if (switchFailed) return <Redirect to="/select-company" />
+  return <Splash />
+}
+
 function AppRouter() {
   const pathname = usePathname()
   const { user, companies, activeCompany, loading, canManage } = useAuth()
@@ -1980,12 +2014,24 @@ function AppRouter() {
   if (pathname === '/') return <PlatformApp initialPage="landing" />
 
   if (!user) return <Redirect to="/login" />
+
+  if (pathname === '/superadmin' || pathname === '/superadmin/dashboard') {
+    return <SuperAdminApp key={pathname} pathname={pathname} />
+  }
+
   if (!activeCompany && companies.length > 1) return <Redirect to="/select-company" />
 
   if (pathname === '/admin/collaborators/new') {
     if (!canManage) return <Redirect to="/dashboard" />
     return <PlatformApp key={pathname} initialPage="collaborators" />
   }
+
+  if (pathname === '/admin/kpis') {
+    if (!canManage) return <Redirect to="/dashboard" />
+    return <PlatformApp key={pathname} initialPage="admin-kpis" />
+  }
+
+  if (pathname === '/admin/console') return <Redirect to="/superadmin" />
 
   return <PlatformApp key={pathname} initialPage="dashboard" />
 }

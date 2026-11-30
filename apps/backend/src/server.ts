@@ -7,6 +7,7 @@ import authRoutes from './routes/auth.js'
 import collaboratorRoutes from './routes/collaborators.js'
 import materialRoutes from './routes/materials.js'
 import historyRoutes from './routes/history.js'
+import kpisRoutes from './routes/kpis.js'
 import notificationRoutes from './routes/notifications.js'
 import trainingRoutes from './routes/trainings.js'
 import dashboardRoutes from './routes/dashboard.js'
@@ -18,7 +19,7 @@ app.use(cors())
 app.use(express.json({ limit: '20mb' }))
 
 app.get('/api/health', (_request, response) => {
-  response.json({ status: 'ok', service: 'infinity-code-api' })
+  response.json({ status: 'ok', service: 'infinity-code-api', uptimeSeconds: Math.round(process.uptime()) })
 })
 
 app.use('/api/dashboard', dashboardRoutes)
@@ -27,6 +28,7 @@ app.use('/api/assessments', assessmentRoutes)
 app.use('/api/admin/collaborators', collaboratorRoutes)
 app.use('/api/materials', materialRoutes)
 app.use('/api/history', historyRoutes)
+app.use('/api/admin/kpis', kpisRoutes)
 app.use('/api/notifications', notificationRoutes)
 app.use('/api/trainings', trainingRoutes)
 
