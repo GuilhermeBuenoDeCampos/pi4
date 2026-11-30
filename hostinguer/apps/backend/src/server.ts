@@ -1,14 +1,13 @@
 import 'dotenv/config'
 import cors from 'cors'
 import express from 'express'
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { AvaliacaoPratica, AvaliacaoQuiz, Notificacao } from './models/index.js'
+import { AvaliacaoPratica, AvaliacaoQuiz } from './models/index.js'
 import assessmentRoutes from './routes/assessments.js'
 import authRoutes from './routes/auth.js'
 import collaboratorRoutes from './routes/collaborators.js'
 import materialRoutes from './routes/materials.js'
 import historyRoutes from './routes/history.js'
+import kpisRoutes from './routes/kpis.js'
 import notificationRoutes from './routes/notifications.js'
 import trainingRoutes from './routes/trainings.js'
 import { env } from './config/env.js'
@@ -19,7 +18,7 @@ app.use(cors())
 app.use(express.json({ limit: '20mb' }))
 
 app.get('/api/health', (_request, response) => {
-  response.json({ status: 'ok', service: 'infinity-code-api' })
+  response.json({ status: 'ok', service: 'infinity-code-api', uptimeSeconds: Math.round(process.uptime()) })
 })
 
 app.get('/api/dashboard', (_request, response) => {
@@ -34,20 +33,14 @@ app.use('/api/assessments', assessmentRoutes)
 app.use('/api/admin/collaborators', collaboratorRoutes)
 app.use('/api/materials', materialRoutes)
 app.use('/api/history', historyRoutes)
+app.use('/api/admin/kpis', kpisRoutes)
 app.use('/api/notifications', notificationRoutes)
 app.use('/api/trainings', trainingRoutes)
-
-const frontendDistPath = fileURLToPath(new URL('../../frontend/dist', import.meta.url))
-app.use(express.static(frontendDistPath))
-app.get(/^\/(?!api(?:\/|$)).*/, (_request, response) => {
-  response.sendFile(resolve(frontendDistPath, 'index.html'))
-})
 
 async function ensureAssessmentTables() {
   try {
     await AvaliacaoQuiz.sync()
     await AvaliacaoPratica.sync()
-    await Notificacao.sync()
   } catch (error) {
     console.error('Não foi possível verificar as tabelas de avaliação.', error)
   }
