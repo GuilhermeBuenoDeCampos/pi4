@@ -171,13 +171,14 @@ async function gerarDocumento(transcricao: string, tipo: 'POP' | 'MIP'): Promise
   }
 
   const contents = `
-    Você é um especialista sênior em procedimentos industriais e documentação corporativa.
+    Você é um especialista sênior em documentação corporativa e procedimentos internos.
     Transforme a transcrição abaixo em um ${tipo === 'MIP' ? 'Manual Interno de Procedimento (MIP)' : 'Procedimento Operacional Padrão (POP)'} profissional, claro, operacional e seguro.
-    Não invente dados, pessoas, equipamentos, normas, materiais, parâmetros, prazos ou responsabilidades.
-    Quando uma informação não estiver na transcrição, omita-a ou use "[A definir]" em vez de presumir.
-    Preserve a terminologia técnica da transcrição e use linguagem imperativa em português brasileiro.
+    Baseie-se EXCLUSIVAMENTE no que a transcrição descreve. Não invente dados, pessoas, equipamentos, normas, materiais, parâmetros, prazos ou responsabilidades.
+    Não presuma o ramo da empresa. Não introduza assuntos, produtos, serviços, tratamentos, medicamentos, terapias, saúde, jurídico ou qualquer tema não mencionado na transcrição.
+    Se a transcrição não trouxer detalhes suficientes sobre algum campo, use "[A definir]" em vez de presumir.
+    Preserve a terminologia usada pela pessoa e escreva em português brasileiro com tom imperativo e objetivo.
     ${tipo === 'MIP' ? `
-    Estruture o MIP exatamente com estas seções, usando um modelo corporativo profissional inspirado em manuais internos industriais:
+    Estruture o MIP exatamente com estas seções, usando modelo corporativo profissional:
     1. OBJETIVO
     2. ESCOPO
     3. RESPONSABILIDADES
@@ -188,10 +189,9 @@ async function gerarDocumento(transcricao: string, tipo: 'POP' | 'MIP'): Promise
     8. REGISTROS E REFERÊNCIAS
     9. ESPAÇOS PARA FOTOS
 
-    Use títulos em maiúsculas, etapas numeradas, comandos imperativos e alerta claro para riscos ou critérios de segurança.
-    Para campos não mencionados na conversa, use "[A definir]". Não invente equipamentos, normas, responsáveis, parâmetros ou prazos.
-    Onde houver pontos que devem ser ilustrados, inclua marcadores independentes no formato "[Foto 1: descrição da imagem esperada]" e "[Foto 2: descrição da imagem esperada]".
-    ` : 'Organize o procedimento em etapas numeradas, mantendo alertas e critérios de segurança.'}
+    Use títulos em maiúsculas e etapas numeradas. Inclua alertas apenas quando o risco estiver mencionado ou for claramente inerente ao procedimento descrito.
+    Onde houver pontos que devem ser ilustrados, inclua marcadores no formato "[Foto 1: descrição da imagem esperada]".
+    ` : 'Organize o procedimento em etapas numeradas, mantendo alertas e critérios de segurança quando aplicável ao procedimento descrito.'}
     Retorne somente JSON válido com exatamente estes campos:
     titulo, codigo, categoria, descricao e procedimento.
     titulo deve ter no máximo 200 caracteres; codigo no máximo 60; categoria no máximo 100;

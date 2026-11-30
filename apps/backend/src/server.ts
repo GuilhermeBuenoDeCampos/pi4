@@ -9,6 +9,7 @@ import materialRoutes from './routes/materials.js'
 import historyRoutes from './routes/history.js'
 import notificationRoutes from './routes/notifications.js'
 import trainingRoutes from './routes/trainings.js'
+import dashboardRoutes from './routes/dashboard.js'
 import { env } from './config/env.js'
 
 const app = express()
@@ -20,13 +21,7 @@ app.get('/api/health', (_request, response) => {
   response.json({ status: 'ok', service: 'infinity-code-api' })
 })
 
-app.get('/api/dashboard', (_request, response) => {
-  response.json({
-    user: { name: 'João da Silva', role: 'Auxiliar de Cozinha' },
-    metrics: { inProgress: 2, completed: 4, approvalRate: 86, nextEvaluation: '22 mai' },
-  })
-})
-
+app.use('/api/dashboard', dashboardRoutes)
 app.use('/api/auth', authRoutes)
 app.use('/api/assessments', assessmentRoutes)
 app.use('/api/admin/collaborators', collaboratorRoutes)

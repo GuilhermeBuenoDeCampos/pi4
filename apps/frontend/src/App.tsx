@@ -12,7 +12,7 @@ import { RegisterCompanyPage } from './pages/RegisterCompanyPage'
 import { CollaboratorAssessmentsPage } from './pages/CollaboratorAssessmentsPage'
 import { api, ApiError } from './lib/api'
 
-type Page = 'landing' | 'dashboard' | 'trainings' | 'course' | 'progress' | 'assessments' | 'certificates' | 'team-certificates' | 'notifications' | 'profile' | 'products' | 'pops' | 'mips' | 'history' | 'collaborators' | 'team-assessments'
+type Page = 'landing' | 'dashboard' | 'admin-dashboard' | 'trainings' | 'course' | 'progress' | 'assessments' | 'certificates' | 'team-certificates' | 'notifications' | 'profile' | 'products' | 'pops' | 'mips' | 'history' | 'collaborators' | 'team-assessments'
 
 const managerNavItems: { id: Page; label: string; icon: string }[] = [
   { id: 'collaborators', label: 'Colaboradores', icon: '☷' },
@@ -20,6 +20,7 @@ const managerNavItems: { id: Page; label: string; icon: string }[] = [
 ]
 
 const adminNavItems: { id: Page; label: string; icon: string }[] = [
+  { id: 'admin-dashboard', label: 'Dashboard', icon: '▣' },
   { id: 'team-certificates', label: 'Validade dos certificados', icon: '◷' },
 ]
 
@@ -625,6 +626,7 @@ function PlatformApp({ initialPage = 'landing' }: { initialPage?: Page }) {
         {page === 'landing' && <Landing go={go} />}
         {page !== 'dashboard' && page !== 'landing' && <Topbar title={pageTitle(page, selectedCourse?.title)} />}
         {page === 'dashboard' && <Dashboard go={go} openCourse={openCourse} courses={courses} />}
+        {page === 'admin-dashboard' && activeCompany?.papel === 'ADMIN' && <AdminDashboard />}
         {page === 'trainings' && <Trainings go={go} notify={notify} openCourse={openCourse} courses={courses} setCourses={setCourses} canCreate={canEditTrainings} canEdit={canEditTrainings} />}
         {page === 'course' && selectedCourse && <CourseDetail course={selectedCourse} go={go} notify={notify} canEdit={canEditTrainings} onProgress={refreshCourses} onUpdate={async updated => { const saved = await saveTraining(updated); setCourses(current => current.map(item => item.id === saved.id ? saved : item)); notify('Treinamento atualizado com sucesso.') }} onBack={() => setPage('trainings')} />}
         {page === 'progress' && <Progress courses={courses} />}
@@ -646,7 +648,7 @@ function PlatformApp({ initialPage = 'landing' }: { initialPage?: Page }) {
 }
 
 function pageTitle(page: Page, courseTitle?: string) {
-  const titles: Record<Page, string> = { landing: 'Infinity Code', dashboard: 'Dashboard do funcionário', trainings: 'Meus treinamentos', course: courseTitle ?? 'Detalhes do curso', progress: 'Meu progresso', assessments: 'Avaliações', certificates: 'Certificados', 'team-certificates': 'Validade dos certificados', notifications: 'Notificações', profile: 'Meu perfil', products: 'Fichas técnicas dos produtos', pops: 'Selecionar POP', mips: 'Manuais internos de procedimento', history: 'Histórico de visualizações', collaborators: 'Colaboradores', 'team-assessments': 'Avaliação dos colaboradores' }
+  const titles: Record<Page, string> = { landing: 'Infinity Code', dashboard: 'Dashboard do funcionário', 'admin-dashboard': 'Dashboard da gestão', trainings: 'Meus treinamentos', course: courseTitle ?? 'Detalhes do curso', progress: 'Meu progresso', assessments: 'Avaliações', certificates: 'Certificados', 'team-certificates': 'Validade dos certificados', notifications: 'Notificações', profile: 'Meu perfil', products: 'Fichas técnicas dos produtos', pops: 'Selecionar POP', mips: 'Manuais internos de procedimento', history: 'Histórico de visualizações', collaborators: 'Colaboradores', 'team-assessments': 'Avaliação dos colaboradores' }
   return titles[page]
 }
 
@@ -708,6 +710,34 @@ function Topbar({ title, subtitle }: { title: string; subtitle?: string }) {
   const { user } = useAuth()
   const userName = user?.nome ?? 'João da Silva'
   return <header className="topbar"><div><h1>{title}</h1>{subtitle && <p>{subtitle}</p>}</div><div className="user-chip">{user?.fotoUrl ? <img className="avatar avatar-image" src={user.fotoUrl} alt="" /> : <span className="avatar">{initials(userName)}</span>}<strong>{userName}</strong><span className="chevron">⌄</span></div></header>
+}
+
+type AdminKpi = { key: string; label: string; value: number; format: 'number' | 'percent' | 'score'; detail?: string }
+
+function AdminDashboard() {
+  const [kpis, setKpis] = useState<AdminKpi[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    api.get<{ kpis: AdminKpi[] }>('/api/dashboard/admin')
+      .then(data => setKpis(data.kpis))
+      .catch(err => setError(err instanceof ApiError ? err.message : 'Não foi possível carregar o dashboard.'))
+      .finally(() => setLoading(false))
+  }, [])
+
+  const formatValue = (kpi: AdminKpi) => {
+    if (kpi.format === 'percent') return `${kpi.value}%`
+    if (kpi.format === 'score') return kpi.value.toFixed(1)
+    return String(kpi.value)
+  }
+
+  return <div className="admin-dashboard-page">
+    <div className="page-intro"><div><p className="eyebrow">Visão gerencial</p><h2>Dashboard da gestão</h2><p>Acompanhe os principais indicadores de treinamento, avaliação e conformidade da empresa.</p></div></div>
+    {error && <div className="form-alert material-alert">{error}</div>}
+    {loading ? <section className="panel material-empty">Carregando indicadores...</section>
+      : <div className="admin-kpi-grid">{kpis.map(kpi => <article className="panel admin-kpi-card" key={kpi.key}><small>{kpi.label}</small><strong>{formatValue(kpi)}</strong><span className="muted">{kpi.detail ?? (kpi.format === 'percent' ? 'Percentual' : kpi.format === 'score' ? 'Nota média' : 'Total')}</span></article>)}</div>}
+  </div>
 }
 
 function Dashboard({ go, openCourse, courses }: { go: (page: Page) => void; openCourse: (id: string) => void; courses: Course[] }) {
@@ -1469,6 +1499,7 @@ function MaterialForm({ type, initialMaterial, onCreated, onError, onCancel }: {
   const [transcript, setTranscript] = useState('')
   const [generating, setGenerating] = useState(false)
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null)
+  const formRef = useRef<HTMLFormElement | null>(null)
   const photoInputRef = useRef<HTMLInputElement | null>(null)
   const liveSessionRef = useRef<Session | null>(null)
   const liveMicStreamRef = useRef<MediaStream | null>(null)
@@ -1620,13 +1651,13 @@ function MaterialForm({ type, initialMaterial, onCreated, onError, onCancel }: {
           inputAudioTranscription: {},
           outputAudioTranscription: {},
           temperature: 0.4,
-          systemInstruction: `Você ajuda a pessoa a documentar um procedimento interno (MIP) da empresa dela.
-            Conduza uma entrevista curta, natural e profissional em português do Brasil, fazendo somente uma pergunta por vez.
-            Comece perguntando qual procedimento ela quer documentar e em que contexto ele acontece. Depois, pergunte apenas os detalhes que faltarem: objetivo, etapas, responsáveis, recursos, cuidados de segurança, critérios de qualidade e registros.
-            Mantenha cada pergunta ligada ao procedimento descrito pela pessoa. Não presuma o ramo da empresa e não introduza assuntos, produtos ou serviços que a pessoa não mencionou. Em especial, não pergunte sobre produtos terapêuticos, tratamentos, medicamentos ou saúde, a menos que a própria pessoa diga que isso faz parte do procedimento.
-            Não invente informações. Se um detalhe não for conhecido ou não se aplicar, deixe-o para depois ou marque como [A definir]; não pressione a pessoa a responder.
-            Se a resposta não combinar com o procedimento em discussão, confirme com uma pergunta neutra antes de mudar de assunto.
-            Quando as informações essenciais estiverem claras, resuma brevemente o que entendeu, pergunte se falta algo e, após a confirmação, diga que o MIP está pronto para revisão e que a pessoa pode iniciar a criação.`,
+          systemInstruction: `Você é um assistente para criar MIP (Manual Interno de Procedimento). MIP aqui significa documento operacional interno de uma empresa, descrevendo como executar um procedimento de trabalho. NÃO é produto, NÃO é medicamento, NÃO é item terapêutico e NÃO tem relação com saúde/tratamentos.
+            Conduza a entrevista em português do Brasil, com tom profissional e objetivo, fazendo somente uma pergunta por vez.
+            Comece perguntando: "Qual procedimento interno você quer documentar no MIP e em qual contexto ele é realizado?" Depois, pergunte apenas detalhes faltantes: objetivo, quando/onde se aplica, responsáveis, materiais/recursos, etapas, cuidados de segurança/qualidade e registros.
+            Baseie-se somente no que a pessoa disser. Não presuma ramo, empresa, produto ou serviço.
+            É proibido mencionar ou perguntar sobre princípio ativo, indicação terapêutica, medicamentos, tratamentos, produtos terapêuticos, saúde clínica ou qualquer assunto não citado pela pessoa.
+            Se a pessoa não souber um detalhe, aceite "[A definir]" e prossiga.
+            Quando tiver o essencial, resuma brevemente, pergunte se falta algo e, após confirmação, diga que o MIP está pronto para revisão e que a pessoa pode clicar em "Criar MIP e abrir para edição".`,
         },
         callbacks: {
           onopen: () => setLiveConnected(true),
@@ -1701,7 +1732,7 @@ function MaterialForm({ type, initialMaterial, onCreated, onError, onCancel }: {
       })
       liveSessionRef.current = session
       session.sendClientContent({
-        turns: [{ role: 'user', parts: [{ text: 'Comece a entrevista para criar um novo MIP.' }] }],
+        turns: [{ role: 'user', parts: [{ text: 'Inicie a entrevista para criar um MIP (Manual Interno de Procedimento operacional de trabalho). Pergunte qual procedimento interno será documentado. Não pergunte sobre produtos, medicamentos, princípio ativo, indicação terapêutica ou saúde.' }] }],
         turnComplete: true,
       })
       if (!stream) throw new Error('O microfone não está disponível.')
@@ -1776,6 +1807,8 @@ function MaterialForm({ type, initialMaterial, onCreated, onError, onCancel }: {
       const response = await api.post<{ mip: { titulo: string; codigo: string; categoria: string; descricao: string; procedimento: string } }>('/api/materials/generate-mip', { transcricao: transcript })
       setForm(current => ({ ...current, titulo: response.mip.titulo, codigo: response.mip.codigo, categoria: response.mip.categoria, descricao: response.mip.descricao, conteudo: response.mip.procedimento }))
       onError('')
+      closeLiveChatModal()
+      requestAnimationFrame(() => formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
     } catch (error) {
       onError(error instanceof ApiError ? error.message : 'Não foi possível criar o MIP com o bate-papo.')
     } finally {
@@ -1856,7 +1889,7 @@ function MaterialForm({ type, initialMaterial, onCreated, onError, onCancel }: {
     <div className="mip-live-overlay" role="dialog" aria-modal="true" aria-label="Bate-papo com a IA para criar MIP" onMouseDown={event => { if (event.target === event.currentTarget) closeLiveChatModal() }}>
       <div className="mip-live-modal">
         <div className="mip-live-modal-head">
-          <div><p className="eyebrow">Assistente de voz em tempo real</p><h3>Bate-papo para criar o MIP</h3></div>
+          <div><p className="eyebrow">Assistente de voz em tempo real</p><h3>Bate-papo para criar o MIP</h3><p className="muted">Após gerar, o rascunho será preenchido no formulário para você revisar antes de salvar.</p></div>
           <button className="practical-close" type="button" onClick={closeLiveChatModal} aria-label="Fechar bate-papo">×</button>
         </div>
         <div className="mip-live-chat-layout">
@@ -1879,14 +1912,14 @@ function MaterialForm({ type, initialMaterial, onCreated, onError, onCancel }: {
             ? <button className="record-button recording" type="button" onClick={stopLiveMipChat}>Encerrar áudio</button>
             : <button className="record-button" type="button" onClick={startLiveMipChat} disabled={liveThinking}>{liveThinking ? 'Conectando...' : 'Iniciar conversa por voz'}</button>}
           <button className="primary mip-live-create-button" type="button" onClick={createMipFromLiveChat} disabled={generating || liveMessages.length === 0}>
-            {generating ? 'Criando MIP...' : 'Criar MIP com base na conversa'}
+            {generating ? 'Gerando rascunho do MIP...' : 'Criar MIP e abrir para edição'}
           </button>
         </div>
       </div>
     </div>,
     document.body,
   ) : null
-  return <><form className="panel material-form" onSubmit={submit}><div className="section-heading"><div><p className="eyebrow">Área administrativa</p><h3>{initialMaterial ? 'Editar' : 'Novo'} {materialName}</h3></div></div>{(type === 'POP' || type === 'MIP') && <section className="pop-ai-capture"><div className="section-heading"><div><p className="eyebrow">Assistente de IA</p><h3>Crie um {materialName} por áudio</h3><p>Grave o procedimento; a transcrição será usada para preencher um rascunho revisável.</p></div><button className={recording ? 'record-button recording' : 'record-button'} type="button" onClick={toggleTranscript}><span className="record-button-icon">{recording ? '■' : '●'}</span>{recording ? 'Parar transcrição' : 'Captar áudio'}</button></div><textarea className="input material-textarea" value={transcript} onChange={event => setTranscript(event.target.value)} rows={4} placeholder="A transcrição do áudio aparecerá aqui. Você também pode colar ou editar o texto." /><div className="form-actions"><button className="secondary" type="button" onClick={generateDocument} disabled={generating || recording || !transcript.trim()}>{generating ? `Criando ${materialName} com IA...` : `Criar ${materialName} através da transcrição`}</button></div></section>}{mipLiveChatSection}{mipPhotosSection}<div className="material-form-grid"><label className="field"><span>Título</span><input className="input" value={form.titulo} onChange={event => update('titulo', event.target.value)} /></label><label className="field"><span>Código</span><input className="input" value={form.codigo} onChange={event => update('codigo', event.target.value)} /></label><label className="field"><span>Categoria</span><input className="input" value={form.categoria} onChange={event => update('categoria', event.target.value)} placeholder={type === 'POP' ? 'Ex.: Higienização' : 'Ex.: Salgados'} /></label>{type === 'FICHA_TECNICA' && <label className="field"><span>Rendimento</span><input className="input" value={form.rendimento} onChange={event => update('rendimento', event.target.value)} placeholder="Ex.: 25 unidades" /></label>}<label className="field field-wide"><span>Descrição</span><input className="input" value={form.descricao} onChange={event => update('descricao', event.target.value)} /></label><label className="field field-wide"><span>{type === 'POP' ? 'Procedimento' : type === 'MIP' ? 'Conteúdo do manual' : 'Especificações'}</span><textarea className="input material-textarea" value={form.conteudo} onChange={event => setForm(current => ({ ...current, conteudo: event.target.value }))} rows={5} /></label>{type === 'FICHA_TECNICA' && <><label className="field field-wide"><span>Ingredientes</span><textarea className="input material-textarea" value={form.ingredientes} onChange={event => update('ingredientes', event.target.value)} rows={4} placeholder="Um ingrediente por linha" /></label><label className="field"><span>Montagem e porcionamento</span><textarea className="input material-textarea" value={form.montagemPorcionamento} onChange={event => update('montagemPorcionamento', event.target.value)} rows={4} /></label><label className="field"><span>Conservação</span><textarea className="input material-textarea" value={form.conservacao} onChange={event => update('conservacao', event.target.value)} rows={4} /></label></>}<label className="field field-wide"><span>Link do documento <small>(opcional)</small></span><input className="input" type="url" value={form.urlDocumento} onChange={event => update('urlDocumento', event.target.value)} placeholder="https://..." /></label></div><div className="form-actions">{onCancel && <button className="secondary" type="button" onClick={onCancel}>Cancelar</button>}<button className="form-submit" type="submit" disabled={saving}>{saving ? 'Salvando...' : initialMaterial ? 'Salvar alterações' : 'Salvar material'} <span>→</span></button></div></form>{mipLiveChatModal}</>
+  return <><form ref={formRef} className="panel material-form" onSubmit={submit}><div className="section-heading"><div><p className="eyebrow">Área administrativa</p><h3>{initialMaterial ? 'Editar' : 'Novo'} {materialName}</h3></div></div>{(type === 'POP' || type === 'MIP') && <section className="pop-ai-capture"><div className="section-heading"><div><p className="eyebrow">Assistente de IA</p><h3>Crie um {materialName} por áudio</h3><p>Grave o procedimento; a transcrição será usada para preencher um rascunho revisável.</p></div><button className={recording ? 'record-button recording' : 'record-button'} type="button" onClick={toggleTranscript}><span className="record-button-icon">{recording ? '■' : '●'}</span>{recording ? 'Parar transcrição' : 'Captar áudio'}</button></div><textarea className="input material-textarea" value={transcript} onChange={event => setTranscript(event.target.value)} rows={4} placeholder="A transcrição do áudio aparecerá aqui. Você também pode colar ou editar o texto." /><div className="form-actions"><button className="secondary" type="button" onClick={generateDocument} disabled={generating || recording || !transcript.trim()}>{generating ? `Criando ${materialName} com IA...` : `Criar ${materialName} através da transcrição`}</button></div></section>}{mipLiveChatSection}{mipPhotosSection}<div className="material-form-grid"><label className="field"><span>Título</span><input className="input" value={form.titulo} onChange={event => update('titulo', event.target.value)} /></label><label className="field"><span>Código</span><input className="input" value={form.codigo} onChange={event => update('codigo', event.target.value)} /></label><label className="field"><span>Categoria</span><input className="input" value={form.categoria} onChange={event => update('categoria', event.target.value)} placeholder={type === 'POP' ? 'Ex.: Higienização' : 'Ex.: Salgados'} /></label>{type === 'FICHA_TECNICA' && <label className="field"><span>Rendimento</span><input className="input" value={form.rendimento} onChange={event => update('rendimento', event.target.value)} placeholder="Ex.: 25 unidades" /></label>}<label className="field field-wide"><span>Descrição</span><input className="input" value={form.descricao} onChange={event => update('descricao', event.target.value)} /></label><label className="field field-wide"><span>{type === 'POP' ? 'Procedimento' : type === 'MIP' ? 'Conteúdo do manual' : 'Especificações'}</span><textarea className="input material-textarea" value={form.conteudo} onChange={event => setForm(current => ({ ...current, conteudo: event.target.value }))} rows={5} /></label>{type === 'FICHA_TECNICA' && <><label className="field field-wide"><span>Ingredientes</span><textarea className="input material-textarea" value={form.ingredientes} onChange={event => update('ingredientes', event.target.value)} rows={4} placeholder="Um ingrediente por linha" /></label><label className="field"><span>Montagem e porcionamento</span><textarea className="input material-textarea" value={form.montagemPorcionamento} onChange={event => update('montagemPorcionamento', event.target.value)} rows={4} /></label><label className="field"><span>Conservação</span><textarea className="input material-textarea" value={form.conservacao} onChange={event => update('conservacao', event.target.value)} rows={4} /></label></>}<label className="field field-wide"><span>Link do documento <small>(opcional)</small></span><input className="input" type="url" value={form.urlDocumento} onChange={event => update('urlDocumento', event.target.value)} placeholder="https://..." /></label></div><div className="form-actions">{onCancel && <button className="secondary" type="button" onClick={onCancel}>Cancelar</button>}<button className="form-submit" type="submit" disabled={saving}>{saving ? 'Salvando...' : initialMaterial ? 'Salvar alterações' : 'Salvar material'} <span>→</span></button></div></form>{mipLiveChatModal}</>
 }
 
 function MaterialCard({ material, type, onOpen }: { material: Material; type: 'POP' | 'MIP' | 'FICHA_TECNICA'; onOpen: (material: Material) => void }) {
