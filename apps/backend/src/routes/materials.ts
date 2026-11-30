@@ -73,7 +73,7 @@ router.get('/', requireAuth, requireCompany, asyncHandler(async (request, respon
       montagemPorcionamento: ficha?.montagemPorcionamento ?? null,
       conservacao: ficha?.conservacao ?? null,
       urlDocumento: pop?.urlDocumento ?? ficha?.urlDocumento ?? null,
-      fotos: pop?.fotos ?? null,
+      fotos: normalizeFotos(pop?.fotos),
     }
   }))
 }))

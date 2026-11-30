@@ -8,6 +8,7 @@ import { EmpresaUsuario } from './EmpresaUsuario.js'
 import { FichaTecnica } from './FichaTecnica.js'
 import { HistoricoVisualizacao } from './HistoricoVisualizacao.js'
 import { Material } from './Material.js'
+import { Notificacao } from './Notificacao.js'
 import { Pop } from './Pop.js'
 import { Progresso } from './Progresso.js'
 import { Trilha } from './Trilha.js'
@@ -61,6 +62,6 @@ AvaliacaoPratica.belongsTo(Usuario, { foreignKey: 'avaliadorId', as: 'avaliador'
 
 export {
   Atribuicao, Cargo, Empresa, EmpresaUsuario, FichaTecnica, HistoricoVisualizacao, Material,
-  Avaliacao, Pop, Progresso, TokenSenha, Trilha, TrilhaMaterial, Usuario, Video,
+  Avaliacao, Notificacao, Pop, Progresso, TokenSenha, Trilha, TrilhaMaterial, Usuario, Video,
   AvaliacaoPratica, AvaliacaoQuiz,
 }

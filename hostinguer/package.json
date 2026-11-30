@@ -1,0 +1,16 @@
+{
+  "name": "infinity-code-training-platform",
+  "private": true,
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=apps/frontend && npm run build --workspace=apps/backend",
+    "start": "npm run start --workspace=apps/backend",
+    "db:setup": "npm run db:setup --workspace=apps/backend",
+    "db:seed": "npm run db:seed --workspace=apps/backend"
+  },
+  "engines": {
+    "node": ">=20 <25"
+  }
+}

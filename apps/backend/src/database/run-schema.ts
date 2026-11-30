@@ -67,6 +67,7 @@ try {
     ['area', 'VARCHAR(120) NULL'],
     ['instrutor', 'VARCHAR(200) NULL'],
     ['duracao', 'VARCHAR(60) NULL'],
+    ['validade_certificado_dias', 'INT UNSIGNED NOT NULL DEFAULT 365'],
     ['quiz', 'JSON NULL'],
   ] as const
   for (const [column, definition] of trilhaColumns) {
@@ -131,6 +132,17 @@ try {
       KEY idx_aval_empresa_usuario (empresa_id, usuario_id, criado_em),
       CONSTRAINT fk_aval_empresa FOREIGN KEY (empresa_id) REFERENCES empresa(id) ON DELETE CASCADE,
       CONSTRAINT fk_aval_usuario FOREIGN KEY (usuario_id) REFERENCES usuario(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB
+  `)
+  await connection.query(`
+    CREATE TABLE IF NOT EXISTS notificacao (
+      id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+      empresa_id BIGINT UNSIGNED NOT NULL,
+      titulo VARCHAR(160) NOT NULL,
+      mensagem VARCHAR(500) NOT NULL,
+      criado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      KEY idx_notificacao_empresa_data (empresa_id, criado_em),
+      CONSTRAINT fk_notificacao_empresa FOREIGN KEY (empresa_id) REFERENCES empresa(id) ON DELETE CASCADE
     ) ENGINE=InnoDB
   `)
   await connection.query(`

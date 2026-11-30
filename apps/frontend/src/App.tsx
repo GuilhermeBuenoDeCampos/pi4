@@ -12,11 +12,15 @@ import { RegisterCompanyPage } from './pages/RegisterCompanyPage'
 import { CollaboratorAssessmentsPage } from './pages/CollaboratorAssessmentsPage'
 import { api, ApiError } from './lib/api'
 
-type Page = 'landing' | 'dashboard' | 'trainings' | 'course' | 'progress' | 'assessments' | 'certificates' | 'notifications' | 'profile' | 'products' | 'pops' | 'mips' | 'history' | 'collaborators' | 'team-assessments'
+type Page = 'landing' | 'dashboard' | 'trainings' | 'course' | 'progress' | 'assessments' | 'certificates' | 'team-certificates' | 'notifications' | 'profile' | 'products' | 'pops' | 'mips' | 'history' | 'collaborators' | 'team-assessments'
 
 const managerNavItems: { id: Page; label: string; icon: string }[] = [
   { id: 'collaborators', label: 'Colaboradores', icon: '☷' },
   { id: 'team-assessments', label: 'Avaliações da equipe', icon: '★' },
+]
+
+const adminNavItems: { id: Page; label: string; icon: string }[] = [
+  { id: 'team-certificates', label: 'Validade dos certificados', icon: '◷' },
 ]
 
 const navItems: { id: Page; label: string; icon: string }[] = [
@@ -46,6 +50,8 @@ type Course = {
   description: string
   instructor: string
   duration: string
+  certificateValidityDays?: number
+  completedAt?: string | null
   videos: CourseVideo[]
   pops: CoursePop[]
   fichas: CourseFicha[]
@@ -439,6 +445,8 @@ function KnowledgeQuiz({ course }: { course: Course }) {
   const [answers, setAnswers] = useState<number[]>([])
   const [result, setResult] = useState<QuizResult | null>(() => questions ? loadQuizResult(user?.id, course.id) : null)
   const [reviewing, setReviewing] = useState(() => Boolean(questions && loadQuizResult(user?.id, course.id)))
+  const [savingResult, setSavingResult] = useState(false)
+  const [submitError, setSubmitError] = useState('')
 
   if (!questions || !questions.length) {
     return <section className="knowledge-quiz">
@@ -463,8 +471,8 @@ function KnowledgeQuiz({ course }: { course: Course }) {
     })
   }
 
-  function submitQuiz() {
-    if (!allAnswered) return
+  async function submitQuiz() {
+    if (!allAnswered || savingResult) return
     const correct = questions!.reduce((total, question, index) => total + (answers[index] === question.answer ? 1 : 0), 0)
     const score = Math.round((correct / questions!.length) * 100)
     const nextResult: QuizResult = {
@@ -478,15 +486,21 @@ function KnowledgeQuiz({ course }: { course: Course }) {
     setResult(nextResult)
     setReviewing(true)
     saveQuizResult(user?.id, course.id, nextResult)
-    api.post('/api/assessments', {
-      courseId: course.id,
-      courseTitle: course.title,
-      correct,
-      total: questions!.length,
-      answers: [...answers],
-    }).catch(() => {
-      // O resultado local permanece disponível mesmo se o envio ao servidor falhar.
-    })
+    setSavingResult(true)
+    setSubmitError('')
+    try {
+      await api.post('/api/assessments', {
+        courseId: course.id,
+        courseTitle: course.title,
+        correct,
+        total: questions!.length,
+        answers: [...answers],
+      })
+    } catch (error) {
+      setSubmitError(error instanceof ApiError ? error.message : 'Não foi possível salvar o resultado do quiz.')
+    } finally {
+      setSavingResult(false)
+    }
   }
 
   function restartQuiz() {
@@ -533,6 +547,7 @@ function KnowledgeQuiz({ course }: { course: Course }) {
             </div>
           })}
         </div>
+        {submitError && <p className="form-alert">{submitError}</p>}
         <div className="quiz-actions">
           <button className="secondary" type="button" onClick={restartQuiz}>{result.passed ? 'Refazer quiz' : 'Tentar novamente'}</button>
         </div>
@@ -554,7 +569,7 @@ function KnowledgeQuiz({ course }: { course: Course }) {
         </fieldset>)}
         <div className="quiz-actions">
           <span className="quiz-answered-hint">{answeredCount === questions.length ? 'Todas as perguntas foram respondidas.' : `Responda todas as perguntas para enviar (${answeredCount}/${questions.length}).`}</span>
-          <button className="form-submit" type="button" disabled={!allAnswered} onClick={submitQuiz}>Enviar respostas <span>→</span></button>
+          <button className="form-submit" type="button" disabled={!allAnswered || savingResult} onClick={submitQuiz}>{savingResult ? 'Salvando resultado...' : 'Enviar respostas'} <span>→</span></button>
         </div>
       </div>}
   </section>
@@ -605,16 +620,17 @@ function PlatformApp({ initialPage = 'landing' }: { initialPage?: Page }) {
 
   return (
     <div className="app-shell">
-      {page !== 'landing' && <Sidebar page={page} go={go} canManage={canManage} onLogout={handleLogout} />}
+      {page !== 'landing' && <Sidebar page={page} go={go} canManage={canManage} isAdmin={activeCompany?.papel === 'ADMIN'} onLogout={handleLogout} />}
       <main className={page === 'dashboard' ? 'main-content dashboard-content' : page === 'landing' ? 'landing-content' : 'main-content'}>
         {page === 'landing' && <Landing go={go} />}
         {page !== 'dashboard' && page !== 'landing' && <Topbar title={pageTitle(page, selectedCourse?.title)} />}
         {page === 'dashboard' && <Dashboard go={go} openCourse={openCourse} courses={courses} />}
         {page === 'trainings' && <Trainings go={go} notify={notify} openCourse={openCourse} courses={courses} setCourses={setCourses} canCreate={canEditTrainings} canEdit={canEditTrainings} />}
         {page === 'course' && selectedCourse && <CourseDetail course={selectedCourse} go={go} notify={notify} canEdit={canEditTrainings} onProgress={refreshCourses} onUpdate={async updated => { const saved = await saveTraining(updated); setCourses(current => current.map(item => item.id === saved.id ? saved : item)); notify('Treinamento atualizado com sucesso.') }} onBack={() => setPage('trainings')} />}
-        {page === 'progress' && <Progress />}
+        {page === 'progress' && <Progress courses={courses} />}
         {page === 'assessments' && <Assessments notify={notify} />}
-        {page === 'certificates' && <Certificates notify={notify} />}
+        {page === 'certificates' && <Certificates notify={notify} courses={courses} />}
+        {page === 'team-certificates' && activeCompany?.papel === 'ADMIN' && <TeamCertificates />}
         {page === 'notifications' && <Notifications notify={notify} />}
         {page === 'profile' && <Profile notify={notify} />}
         {page === 'products' && <Products notify={notify} canManage={canManage} />}
@@ -630,7 +646,7 @@ function PlatformApp({ initialPage = 'landing' }: { initialPage?: Page }) {
 }
 
 function pageTitle(page: Page, courseTitle?: string) {
-  const titles: Record<Page, string> = { landing: 'Infinity Code', dashboard: 'Dashboard do funcionário', trainings: 'Meus treinamentos', course: courseTitle ?? 'Detalhes do curso', progress: 'Meu progresso', assessments: 'Avaliações', certificates: 'Certificados', notifications: 'Notificações', profile: 'Meu perfil', products: 'Fichas técnicas dos produtos', pops: 'Selecionar POP', mips: 'Manuais internos de procedimento', history: 'Histórico de visualizações', collaborators: 'Colaboradores', 'team-assessments': 'Avaliação dos colaboradores' }
+  const titles: Record<Page, string> = { landing: 'Infinity Code', dashboard: 'Dashboard do funcionário', trainings: 'Meus treinamentos', course: courseTitle ?? 'Detalhes do curso', progress: 'Meu progresso', assessments: 'Avaliações', certificates: 'Certificados', 'team-certificates': 'Validade dos certificados', notifications: 'Notificações', profile: 'Meu perfil', products: 'Fichas técnicas dos produtos', pops: 'Selecionar POP', mips: 'Manuais internos de procedimento', history: 'Histórico de visualizações', collaborators: 'Colaboradores', 'team-assessments': 'Avaliação dos colaboradores' }
   return titles[page]
 }
 
@@ -675,8 +691,8 @@ function Benefit({ icon, title, text }: { icon: string; title: string; text: str
   return <div className="benefit-item"><span className="benefit-icon">{icon}</span><div><h3>{title}</h3><p>{text}</p></div></div>
 }
 
-function Sidebar({ page, go, canManage, onLogout }: { page: Page; go: (page: Page) => void; canManage: boolean; onLogout: () => void }) {
-  const items = canManage ? [...navItems, ...managerNavItems] : navItems
+function Sidebar({ page, go, canManage, isAdmin, onLogout }: { page: Page; go: (page: Page) => void; canManage: boolean; isAdmin: boolean; onLogout: () => void }) {
+  const items = [...navItems, ...(canManage ? managerNavItems : []), ...(isAdmin ? adminNavItems : [])]
   return <aside className="sidebar">
     <div className="brand">INFINITY<br /><span>CODE</span></div>
     <nav>{items.map(item => <button key={item.id} className={page === item.id ? 'nav-item active' : 'nav-item'} onClick={() => go(item.id)}><span className="nav-icon">{item.icon}</span>{item.label}</button>)}</nav>
@@ -707,7 +723,7 @@ function Metric({ label, value, caption, icon }: { label: string; value: string;
 function Trainings({ go, notify, openCourse, courses, setCourses, canCreate, canEdit }: { go: (page: Page) => void; notify: (message: string) => void; openCourse: (id: string) => void; courses: Course[]; setCourses: React.Dispatch<React.SetStateAction<Course[]>>; canCreate: boolean; canEdit: boolean }) {
   const [filter, setFilter] = useState('Todos')
   const [showCreateForm, setShowCreateForm] = useState(false)
-  const [newTraining, setNewTraining] = useState({ title: '', area: '', description: '', instructor: '', duration: '', quiz: [] as QuizQuestion[] })
+  const [newTraining, setNewTraining] = useState({ title: '', area: '', description: '', instructor: '', duration: '', certificateValidityDays: '365', quiz: [] as QuizQuestion[] })
   const [editingCourse, setEditingCourse] = useState<Course | null>(null)
   const filters = ['Todos', 'Em andamento', 'Concluídos', 'Pendentes', 'Reprovados']
   const visible = filter === 'Todos' ? courses : courses.filter(item => item.status === filter.replace('Concluídos', 'Concluído').replace('Pendentes', 'Pendente'))
@@ -748,11 +764,12 @@ function Trainings({ go, notify, openCourse, courses, setCourses, canCreate, can
         description: newTraining.description,
         instructor: newTraining.instructor,
         duration: newTraining.duration,
+        certificateValidityDays: Number(newTraining.certificateValidityDays),
         videos: [],
         quiz: newTraining.quiz.length ? newTraining.quiz : null,
       })
       setCourses(current => [response.training, ...current.filter(item => item.id !== response.training.id)])
-      setNewTraining({ title: '', area: '', description: '', instructor: '', duration: '', quiz: [] })
+      setNewTraining({ title: '', area: '', description: '', instructor: '', duration: '', certificateValidityDays: '365', quiz: [] })
       setShowCreateForm(false)
       notify('Treinamento criado com sucesso.')
     } catch (error) {
@@ -769,7 +786,7 @@ function Trainings({ go, notify, openCourse, courses, setCourses, canCreate, can
       notify(error instanceof ApiError ? error.message : 'Não foi possível salvar o treinamento.')
     }
   }
-  return <><div className="page-intro"><div><p className="eyebrow">Sua trilha de desenvolvimento</p><h2>Meus treinamentos</h2><p>Acompanhe seu progresso e continue aprendendo.</p></div><div className="training-page-actions">{canCreate && <button className="primary create-training-button" onClick={() => setShowCreateForm(current => !current)}>{showCreateForm ? 'Fechar formulário' : 'Novo treinamento'} <span>{showCreateForm ? '×' : '+'}</span></button>}<button className="secondary" onClick={() => notify('Filtros avançados em breve')}>Filtrar resultados</button></div></div>{showCreateForm && <form className="panel create-training-form" onSubmit={createTraining}><div className="section-heading"><div><p className="eyebrow">Área de gestão</p><h3>Novo treinamento</h3></div></div><div className="form-grid"><label className="field"><span>Nome do treinamento</span><input className="input" value={newTraining.title} onChange={event => updateNewTraining('title', event.target.value)} /></label><label className="field"><span>Área</span><input className="input" value={newTraining.area} onChange={event => updateNewTraining('area', event.target.value)} placeholder="Ex.: Atendimento" /></label><label className="field"><span>Instrutor</span><input className="input" value={newTraining.instructor} onChange={event => updateNewTraining('instructor', event.target.value)} /></label><label className="field"><span>Carga horária</span><input className="input" value={newTraining.duration} onChange={event => updateNewTraining('duration', event.target.value)} placeholder="Ex.: 2h 30min" /></label><label className="field field-wide"><span>Descrição</span><textarea className="input create-training-description" value={newTraining.description} onChange={event => updateNewTraining('description', event.target.value)} rows={3} /></label></div><div className="create-quiz"><div className="section-heading"><div><p className="eyebrow">Avaliação</p><h3>Quiz do treinamento</h3><p>Adicione perguntas para os colaboradores responderem após as aulas.</p></div><button className="secondary" type="button" onClick={addQuizQuestion}>+ Adicionar pergunta</button></div>{newTraining.quiz.map((question, questionIndex) => <div className="quiz-editor" key={questionIndex}><div className="quiz-editor-head"><strong>Pergunta {questionIndex + 1}</strong><button className="text-button" type="button" onClick={() => removeQuizQuestion(questionIndex)}>Remover</button></div><input className="input" placeholder="Enunciado da pergunta" value={question.statement} onChange={event => updateQuizQuestion(questionIndex, { statement: event.target.value })} />{question.options.map((option, optionIndex) => <input className="input" key={optionIndex} placeholder={`Opção ${String.fromCharCode(65 + optionIndex)}`} value={option} onChange={event => updateQuizOption(questionIndex, optionIndex, event.target.value)} />)}<select className="input" value={question.answer} onChange={event => updateQuizQuestion(questionIndex, { answer: Number(event.target.value) })}>{question.options.map((_, optionIndex) => <option key={optionIndex} value={optionIndex}>Resposta correta: {String.fromCharCode(65 + optionIndex)}</option>)}</select><input className="input" placeholder="Explicação da resposta correta" value={question.explanation} onChange={event => updateQuizQuestion(questionIndex, { explanation: event.target.value })} /></div>)}</div><div className="form-actions"><button className="form-submit" type="submit">Criar treinamento <span>→</span></button></div></form>}{editingCourse && <CourseEditor course={editingCourse} onSave={updateCourse} onCancel={() => setEditingCourse(null)} /> }<div className="tabs">{filters.map(item => <button className={filter === item ? 'tab active' : 'tab'} key={item} onClick={() => setFilter(item)}>{item}</button>)}</div><section className="panel"><TrainingTable data={visible} go={go} notify={notify} onOpen={openCourse} canEdit={canEdit} onEdit={setEditingCourse} /></section></>
+  return <><div className="page-intro"><div><p className="eyebrow">Sua trilha de desenvolvimento</p><h2>Meus treinamentos</h2><p>Acompanhe seu progresso e continue aprendendo.</p></div><div className="training-page-actions">{canCreate && <button className="primary create-training-button" onClick={() => setShowCreateForm(current => !current)}>{showCreateForm ? 'Fechar formulário' : 'Novo treinamento'} <span>{showCreateForm ? '×' : '+'}</span></button>}<button className="secondary" onClick={() => notify('Filtros avançados em breve')}>Filtrar resultados</button></div></div>{showCreateForm && <form className="panel create-training-form" onSubmit={createTraining}><div className="section-heading"><div><p className="eyebrow">Área de gestão</p><h3>Novo treinamento</h3></div></div><div className="form-grid"><label className="field"><span>Nome do treinamento</span><input className="input" value={newTraining.title} onChange={event => updateNewTraining('title', event.target.value)} /></label><label className="field"><span>Área</span><input className="input" value={newTraining.area} onChange={event => updateNewTraining('area', event.target.value)} placeholder="Ex.: Atendimento" /></label><label className="field"><span>Instrutor</span><input className="input" value={newTraining.instructor} onChange={event => updateNewTraining('instructor', event.target.value)} /></label><label className="field"><span>Carga horária</span><input className="input" value={newTraining.duration} onChange={event => updateNewTraining('duration', event.target.value)} placeholder="Ex.: 2h 30min" /></label><label className="field"><span>Validade do certificado</span><select className="input" value={newTraining.certificateValidityDays} onChange={event => updateNewTraining('certificateValidityDays', event.target.value)}><option value="30">30 dias</option><option value="90">90 dias</option><option value="180">180 dias</option><option value="365">365 dias</option><option value="730">730 dias</option></select></label><label className="field field-wide"><span>Descrição</span><textarea className="input create-training-description" value={newTraining.description} onChange={event => updateNewTraining('description', event.target.value)} rows={3} /></label></div><div className="create-quiz"><div className="section-heading"><div><p className="eyebrow">Avaliação</p><h3>Quiz do treinamento</h3><p>Adicione perguntas para os colaboradores responderem após as aulas.</p></div><button className="secondary" type="button" onClick={addQuizQuestion}>+ Adicionar pergunta</button></div>{newTraining.quiz.map((question, questionIndex) => <div className="quiz-editor" key={questionIndex}><div className="quiz-editor-head"><strong>Pergunta {questionIndex + 1}</strong><button className="text-button" type="button" onClick={() => removeQuizQuestion(questionIndex)}>Remover</button></div><input className="input" placeholder="Enunciado da pergunta" value={question.statement} onChange={event => updateQuizQuestion(questionIndex, { statement: event.target.value })} />{question.options.map((option, optionIndex) => <input className="input" key={optionIndex} placeholder={`Opção ${String.fromCharCode(65 + optionIndex)}`} value={option} onChange={event => updateQuizOption(questionIndex, optionIndex, event.target.value)} />)}<select className="input" value={question.answer} onChange={event => updateQuizQuestion(questionIndex, { answer: Number(event.target.value) })}>{question.options.map((_, optionIndex) => <option key={optionIndex} value={optionIndex}>Resposta correta: {String.fromCharCode(65 + optionIndex)}</option>)}</select><input className="input" placeholder="Explicação da resposta correta" value={question.explanation} onChange={event => updateQuizQuestion(questionIndex, { explanation: event.target.value })} /></div>)}</div><div className="form-actions"><button className="form-submit" type="submit">Criar treinamento <span>→</span></button></div></form>}{editingCourse && <CourseEditor course={editingCourse} onSave={updateCourse} onCancel={() => setEditingCourse(null)} /> }<div className="tabs">{filters.map(item => <button className={filter === item ? 'tab active' : 'tab'} key={item} onClick={() => setFilter(item)}>{item}</button>)}</div><section className="panel"><TrainingTable data={visible} go={go} notify={notify} onOpen={openCourse} canEdit={canEdit} onEdit={setEditingCourse} /></section></>
 }
 
 function TrainingTable({ compact = false, data = trainings, go, notify, onOpen, canEdit = false, onEdit }: { compact?: boolean; data?: Course[]; go?: (page: Page) => void; notify?: (message: string) => void; onOpen?: (id: string) => void; canEdit?: boolean; onEdit?: (course: Course) => void }) {
@@ -1086,41 +1103,161 @@ function CourseDetail({ course, go, notify, canEdit, onProgress, onUpdate, onBac
   </>
 }
 
-function Progress() {
-  return <><div className="page-intro"><div><p className="eyebrow">Visão geral</p><h2>Meu progresso</h2><p>Veja como sua jornada está evoluindo em cada área.</p></div></div><div className="progress-cards"><article className="panel donut-card"><div className="donut" style={{ '--value': '68%' } as React.CSSProperties}><span>68%</span></div><div><h3>Conhecimento</h3><p>Você concluiu 68% dos conteúdos disponíveis.</p></div></article><article className="panel donut-card"><div className="donut light" style={{ '--value': '54%' } as React.CSSProperties}><span>54%</span></div><div><h3>Habilidade</h3><p>Você concluiu 54% das práticas avaliadas.</p></div></article></div><section className="panel"><div className="section-heading"><div><p className="eyebrow">Desempenho por área</p><h3>Evolução por área</h3></div></div>{[['Cozinha', 65], ['Atendimento', 30], ['Higienização', 100], ['Segurança alimentar', 0]].map(([label, value]) => <div className="bar-row" key={label as string}><strong>{label}</strong><ProgressBar value={value as number} /><b>{value}%</b></div>)}</section></>
+type ProgressRecord = { id: string; courseId: string | null; courseTitle: string; score: number; submittedAt: string; passed?: boolean; lesson?: string; answer?: string; response?: TrainingEvaluation; feedback?: string | null; evaluator?: string | null; criteria?: { descricao: string; status: string; observacao?: string }[] }
+type TrainingProgressHistory = { quizzes: ProgressRecord[]; knowledgeChecks: ProgressRecord[]; managerFeedback: ProgressRecord[] }
+
+function ProgressHistory({ title, records, category }: { title: string; records: ProgressRecord[]; category: 'quiz' | 'knowledge' | 'manager' }) {
+  return <section className="progress-history"><h4>{title}</h4>{records.length === 0 ? <p className="muted">Ainda sem avaliações.</p> : records.map((record, index) => {
+    const previous = records[index - 1]
+    const delta = previous ? Math.round(record.score - previous.score) : null
+    return <article className="progress-attempt" key={record.id}>
+      <div className="progress-attempt-heading"><div><strong>{Math.round(record.score)}%</strong>{category === 'knowledge' && <small>{record.lesson}</small>}{category === 'manager' && record.evaluator && <small>Avaliado por {record.evaluator}</small>}</div><div className="progress-attempt-meta"><time>{new Date(record.submittedAt).toLocaleDateString('pt-BR')}</time>{delta !== null && <span className={delta >= 0 ? 'progress-delta positive' : 'progress-delta negative'}>{delta > 0 ? '+' : ''}{delta} p.p.</span>}</div></div>
+      <ProgressBar value={record.score} />
+      {category === 'knowledge' && record.response && <details className="progress-ai-response"><summary>Ver resposta da IA</summary>{record.response.resumo && <p><strong>Resumo:</strong> {record.response.resumo}</p>}{record.response.etapas?.map((step, stepIndex) => <p key={`${record.id}-${stepIndex}`}><strong>{step.etapa}:</strong> {step.justificativa} ({step.status})</p>)}{record.response.pontos_melhoria?.length ? <div><strong>Pontos para melhorar</strong><ul>{record.response.pontos_melhoria.map((point, pointIndex) => <li key={`${record.id}-point-${pointIndex}`}>{point}</li>)}</ul></div> : null}{record.response.feedback && <p><strong>Feedback da IA:</strong> {record.response.feedback}</p>}</details>}
+      {category === 'manager' && <div className="progress-manager-feedback">{record.feedback ? <p><strong>Feedback do gestor:</strong> {record.feedback}</p> : <p className="muted">O gestor não deixou observações gerais.</p>}{record.criteria?.length ? <details><summary>Ver critérios avaliados</summary><ul>{record.criteria.map((criterion, criterionIndex) => <li key={`${record.id}-criterion-${criterionIndex}`}>{criterion.descricao}: {criterion.status.replace(/_/g, ' ').toLowerCase()}{criterion.observacao ? ` — ${criterion.observacao}` : ''}</li>)}</ul></details> : null}</div>}
+    </article>
+  })}</section>
 }
+
+function Progress({ courses }: { courses: Course[] }) {
+  const [history, setHistory] = useState<TrainingProgressHistory>({ quizzes: [], knowledgeChecks: [], managerFeedback: [] })
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    api.get<TrainingProgressHistory>('/api/assessments/progress').then(data => {
+      if (active) setHistory(data)
+    }).catch(loadError => {
+      if (active) setError(loadError instanceof ApiError ? loadError.message : 'Não foi possível carregar sua evolução.')
+    }).finally(() => active && setLoading(false))
+    return () => { active = false }
+  }, [])
+
+  return <><div className="page-intro"><div><p className="eyebrow">Visão geral</p><h2>Meu progresso</h2><p>Acompanhe sua evolução nos quizzes, nas avaliações de conhecimento da IA e nos feedbacks do gestor.</p></div></div>{loading && <section className="panel material-empty">Carregando sua evolução...</section>}{error && <div className="form-alert">{error}</div>}{!loading && !error && courses.map(course => {
+    const matches = (record: ProgressRecord) => record.courseId === course.id || (!record.courseId && record.courseTitle === course.title) || record.courseTitle === course.title
+    const quizzes = history.quizzes.filter(matches)
+    const knowledge = history.knowledgeChecks.filter(matches)
+    const manager = history.managerFeedback.filter(matches)
+    return <article className="panel progress-training" key={course.id}><div className="progress-training-heading"><div><p className="eyebrow">{course.area}</p><h3>{course.title}</h3></div><div className="progress-training-completion"><strong>{course.progress}% concluído</strong><ProgressBar value={course.progress} /></div></div><div className="progress-history-grid"><ProgressHistory title="Evolução do quiz" records={quizzes} category="quiz" /><ProgressHistory title="Teste de conhecimento com IA" records={knowledge} category="knowledge" /><ProgressHistory title="Feedback do gestor" records={manager} category="manager" /></div></article>
+  })}{!loading && !error && courses.length === 0 && <section className="panel material-empty">Nenhum treinamento disponível para acompanhar.</section>}</>
+}
+
 
 function Assessments({ notify }: { notify: (message: string) => void }) { return <ListPage eyebrow="Avalie seu desempenho" title="Avaliações" description="Consulte suas avaliações teóricas e práticas." tabs={['Todas', 'Pendentes', 'Aprovadas', 'Reprovadas']}><div className="assessment-list">{[['Boas Práticas na Cozinha', 'Quiz', '10/05/2025', 'Aprovado', '9,0'], ['Atendimento no Balcão', 'Prática', '12/05/2025', 'Em análise', '—'], ['Segurança Alimentar', 'Quiz', 'Pendente', 'Pendente', '—']].map(row => <div className="assessment-row" key={row[0]}><div><strong>{row[0]}</strong><small>{row[1]}</small></div><span>{row[2]}</span><Status value={row[3]} /><strong>{row[4]}</strong><button className="small-button ghost" onClick={() => notify('Abrindo resultado da avaliação')}>{row[3] === 'Aprovado' ? 'Ver resultado' : 'Ver detalhes'}</button></div>)}</div></ListPage> }
 
-const certificateCourses = [
-  { course: 'Boas Práticas na Cozinha', date: '10/05/2025', hours: '2h 40min' },
-  { course: 'Higienização de Utensílios', date: '18/05/2025', hours: '1h 20min' },
-  { course: 'Atendimento no Balcão', date: '18/05/2025', hours: '1h 55min' },
-]
+type QuizAssessment = { courseId: string | null; courseTitle: string; score: number; submittedAt: string }
+type EarnedCertificate = { course: string; date: string; hours: string; score: number; summary: string; contents: string[] }
 
-function Certificates({ notify }: { notify: (message: string) => void }) {
+function Certificates({ notify, courses }: { notify: (message: string) => void; courses: Course[] }) {
   const { user, activeCompany } = useAuth()
-  const [selected, setSelected] = useState<number | null>(null)
-  const active = selected === null ? null : certificateCourses[selected]
+  const [certificates, setCertificates] = useState<EarnedCertificate[]>([])
+  const [selected, setSelected] = useState<EarnedCertificate | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    setError('')
+    api.get<QuizAssessment[]>('/api/assessments/mine').then(assessments => {
+      if (!active) return
+      const earned = courses.flatMap(course => {
+        if (course.progress < 100) return []
+        const qualifyingAssessments = assessments.filter(assessment =>
+          assessment.score >= 90
+          && (assessment.courseId === course.id || (!assessment.courseId && assessment.courseTitle === course.title)),
+        )
+        if (!qualifyingAssessments.length) return []
+        const bestAssessment = qualifyingAssessments.reduce((best, assessment) => assessment.score > best.score ? assessment : best)
+        const completionDate = course.completedAt ?? bestAssessment.submittedAt
+        return [{
+          course: course.title,
+          date: new Date(completionDate).toLocaleDateString('pt-BR'),
+          hours: course.duration,
+          score: bestAssessment.score,
+          summary: course.description,
+          contents: course.videos.map(video => video.title),
+        }]
+      })
+      setCertificates(earned)
+    }).catch(loadError => {
+      if (active) setError(loadError instanceof ApiError ? loadError.message : 'Não foi possível carregar seus certificados.')
+    }).finally(() => active && setLoading(false))
+    return () => { active = false }
+  }, [courses])
+
   return <>
-    <ListPage eyebrow="Conquistas desbloqueadas" title="Certificados" description="Seus certificados ficam disponíveis após a aprovação teórica e prática.">
-      <div className="info-banner"><span>i</span><div><strong>Certificados gerados automaticamente</strong><p>Complete as duas etapas de cada treinamento para liberar seu certificado.</p></div></div>
+    <ListPage eyebrow="Conquistas desbloqueadas" title="Certificados" description="Certificados liberados ao concluir o treinamento com aproveitamento mínimo de 90%.">
+      <div className="info-banner"><span>i</span><div><strong>Certificados gerados automaticamente</strong><p>Conclua todas as aulas e alcance pelo menos 90% no quiz do treinamento.</p></div></div>
       <div className="certificate-grid">
-        {certificateCourses.map((item, index) => <article className="certificate-card" key={item.course}>
+        {loading && <section className="panel material-empty">Carregando certificados...</section>}
+        {error && <div className="form-alert">{error}</div>}
+        {!loading && !error && certificates.map(item => <article className="certificate-card" key={item.course}>
           <span className="certificate-seal">✦</span>
-          <div><p className="eyebrow">Certificado de conclusão</p><h3>{item.course}</h3><small>Concluído em {item.date} • {item.hours}</small></div>
-          <button className="secondary" onClick={() => setSelected(index)}>Visualizar certificado</button>
+          <div><p className="eyebrow">Certificado de conclusão</p><h3>{item.course}</h3><small>Concluído em {item.date} • {item.hours} • Aproveitamento: {item.score}%</small></div>
+          <button className="secondary" onClick={() => setSelected(item)}>Visualizar certificado</button>
         </article>)}
+        {!loading && !error && certificates.length === 0 && <section className="panel material-empty">Nenhum certificado disponível. Conclua um treinamento e obtenha 90% ou mais no quiz para liberar o certificado.</section>}
       </div>
     </ListPage>
-    {active && <CertificatePreview course={active.course} date={active.date} hours={active.hours} user={user} company={activeCompany} onClose={() => setSelected(null)} notify={notify} />}
+    {selected && <CertificatePreview course={selected.course} date={selected.date} hours={selected.hours} score={selected.score} summary={selected.summary} contents={selected.contents} user={user} company={activeCompany} onClose={() => setSelected(null)} notify={notify} />}
   </>
 }
 
-function CertificatePreview({ course, date, hours, user, company, onClose, notify }: {
+type TeamCertificate = { id: string; collaborator: string; email: string; training: string; completedAt: string; expiresAt: string; validityDays: number }
+
+function certificateCalendarDate(value: string) {
+  const [year, month, day] = value.slice(0, 10).split('-').map(Number)
+  return new Date(year, month - 1, day)
+}
+
+function TeamCertificates() {
+  const [items, setItems] = useState<TeamCertificate[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    api.get<TeamCertificate[]>('/api/trainings/certificates/team').then(data => {
+      if (active) setItems(data)
+    }).catch(loadError => {
+      if (active) setError(loadError instanceof ApiError ? loadError.message : 'Não foi possível carregar os certificados dos colaboradores.')
+    }).finally(() => active && setLoading(false))
+    return () => { active = false }
+  }, [])
+
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  const soonLimit = new Date(today)
+  soonLimit.setDate(soonLimit.getDate() + 30)
+  const expired = items.filter(item => certificateCalendarDate(item.expiresAt) < today)
+  const expiringSoon = items.filter(item => {
+    const date = certificateCalendarDate(item.expiresAt)
+    return date >= today && date <= soonLimit
+  })
+  const valid = items.filter(item => certificateCalendarDate(item.expiresAt) > soonLimit)
+
+  function group(title: string, description: string, certificates: TeamCertificate[], status: 'Vencido' | 'Vence em breve' | 'Válido') {
+    return <section className="team-certificate-section"><div className="section-heading"><div><h3>{title}</h3><p>{description}</p></div><span className="status">{certificates.length}</span></div>{certificates.length
+      ? <div className="certificate-grid">{certificates.map(item => <article className="certificate-card" key={item.id}><span className="certificate-seal">{status === 'Vencido' ? '!' : '✓'}</span><div><p className="eyebrow">{status}</p><h3>{item.training}</h3><small>{item.collaborator} • {item.email}</small><small>Concluído em {certificateCalendarDate(item.completedAt).toLocaleDateString('pt-BR')} • Válido até {certificateCalendarDate(item.expiresAt).toLocaleDateString('pt-BR')}</small></div></article>)}</div>
+      : <section className="panel material-empty">Nenhum certificado nesta categoria.</section>}</section>
+  }
+
+  return <ListPage eyebrow="Acompanhamento da equipe" title="Validade dos certificados" description="Acompanhe os certificados de treinamentos concluídos pelos colaboradores. Os certificados próximos do vencimento são os que vencem em até 30 dias.">
+    {loading && <section className="panel material-empty">Carregando certificados dos colaboradores...</section>}
+    {error && <div className="form-alert">{error}</div>}
+    {!loading && !error && <>{group('Certificados vencidos', 'Precisam de um novo treinamento para renovar a validade.', expired, 'Vencido')}{group('Vencem em breve', 'Certificados que vencem nos próximos 30 dias.', expiringSoon, 'Vence em breve')}{group('Certificados válidos', 'Treinamentos concluídos com certificados ainda válidos.', valid, 'Válido')}</>}
+  </ListPage>
+}
+
+function CertificatePreview({ course, date, hours, score, summary, contents, user, company, onClose, notify }: {
   course: string
   date: string
   hours: string
+  score: number
+  summary: string
+  contents: string[]
   user: { nome: string; email: string } | null
   company: { nomeFantasia: string; razaoSocial: string; cnpj: string | null; cargo: string | null } | null
   onClose: () => void
@@ -1149,9 +1286,10 @@ function CertificatePreview({ course, date, hours, user, company, onClose, notif
           <p className="certificate-text">concluiu com êxito o treinamento</p>
           <h3 className="certificate-course">{course}</h3>
           <p className="certificate-text certificate-description">
-            com carga horária de <strong>{hours}</strong>, promovido por <strong>{companyName}</strong>
+            com carga horária de <strong>{hours}</strong> e aproveitamento de <strong>{score}%</strong>, promovido por <strong>{companyName}</strong>
             {company?.cnpj ? ` — CNPJ ${company.cnpj}` : ''}.
           </p>
+          <div className="certificate-course-content"><strong>Conteúdo programático</strong>{summary && <p>{summary}</p>}<ul>{contents.map((content, index) => <li key={`${content}-${index}`}>{content}</li>)}</ul></div>
           <div className="certificate-footer">
             <div className="certificate-meta">
               <span><small>Colaborador</small><strong>{user?.email ?? 'colaborador@infinitycode.com'}</strong></span>
@@ -1173,8 +1311,25 @@ function CertificatePreview({ course, date, hours, user, company, onClose, notif
   </div>, document.body)
 }
 
-function Notifications({ notify }: { notify: (message: string) => void }) { const items = [['Novo treinamento atribuído', 'Você recebeu um novo treinamento para realizar.', '20 mai, 09:15'], ['Avaliação prática aprovada', 'Parabéns! Você foi aprovado na avaliação prática.', '19 mai, 14:32'], ['Avaliação prática reprovada', 'Você não foi aprovado na avaliação prática.', '18 mai, 11:07'], ['Lembrete de avaliação próxima', 'Você tem uma avaliação agendada em breve.', '17 mai, 16:45']]; return <ListPage eyebrow="Central de avisos" title="Notificações" description="Acompanhe as novidades da sua jornada."><div className="notification-actions"><div className="tabs"><button className="tab active">Todas</button><button className="tab">Não lidas</button><button className="tab">Lidas</button></div><button className="secondary" onClick={() => notify('Todas as notificações foram marcadas como lidas')}>Marcar todas como lidas</button></div><section className="panel notifications-list">{items.map((item, index) => <div className="notification-row" key={item[0]}><span className={index < 3 ? 'unread-dot' : 'read-dot'} /><div><strong>{item[0]}</strong><p>{item[1]}</p></div><time>{item[2]}</time><span className="muted">›</span></div>)}</section></ListPage> }
+type NotificationItem = { id: string; title: string; message: string; createdAt: string }
 
+function Notifications({ notify }: { notify: (message: string) => void }) {
+  const [items, setItems] = useState<NotificationItem[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    api.get<NotificationItem[]>('/api/notifications').then(data => {
+      if (active) setItems(data)
+    }).catch(loadError => {
+      if (active) setError(loadError instanceof ApiError ? loadError.message : 'Não foi possível carregar as notificações.')
+    }).finally(() => active && setLoading(false))
+    return () => { active = false }
+  }, [])
+
+  return <ListPage eyebrow="Central de avisos" title="Notificações" description="Acompanhe as novidades da sua jornada."><div className="notification-actions"><div className="tabs"><button className="tab active">Todas</button><button className="tab">Não lidas</button><button className="tab">Lidas</button></div><button className="secondary" onClick={() => notify('Todas as notificações foram marcadas como lidas')}>Marcar todas como lidas</button></div>{error && <div className="form-alert">{error}</div>}<section className="panel notifications-list">{loading && <div className="material-empty">Carregando notificações...</div>}{!loading && !error && items.map(item => <div className="notification-row" key={item.id}><span className="unread-dot" /><div><strong>{item.title}</strong><p>{item.message}</p></div><time>{new Date(item.createdAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</time><span className="muted">›</span></div>)}{!loading && !error && items.length === 0 && <div className="material-empty">Nenhuma notificação disponível.</div>}</section></ListPage>
+}
 function Profile({ notify }: { notify: (message: string) => void }) {
   const { user, activeCompany, updateProfile } = useAuth()
   const [editing, setEditing] = useState(false)
@@ -1322,11 +1477,25 @@ function MaterialForm({ type, initialMaterial, onCreated, onError, onCancel }: {
   const liveOutputContextRef = useRef<AudioContext | null>(null)
   const liveOutputQueueRef = useRef<number>(0)
   const liveTranscriptRef = useRef('')
+  const liveUserDraftRef = useRef('')
+  const liveAssistantDraftRef = useRef('')
   const [liveConnected, setLiveConnected] = useState(false)
   const [liveListening, setLiveListening] = useState(false)
   const [liveThinking, setLiveThinking] = useState(false)
-  const [liveText, setLiveText] = useState('')
+  const [liveChatOpen, setLiveChatOpen] = useState(false)
   const [liveMessages, setLiveMessages] = useState<{ role: 'assistant' | 'user'; text: string }[]>([])
+  const liveMessagesEndRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    liveMessagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  }, [liveMessages])
+  useEffect(() => {
+    if (!liveChatOpen) return
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') closeLiveChatModal()
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [liveChatOpen])
   const update = (key: keyof typeof form, value: string) => setForm(current => ({ ...current, [key]: value }))
   async function resizeMipPhoto(file: File): Promise<MipPhoto> {
     const data = await new Promise<string>((resolve, reject) => {
@@ -1407,6 +1576,9 @@ function MaterialForm({ type, initialMaterial, onCreated, onError, onCancel }: {
   async function startLiveMipChat() {
     if (liveConnected) return
     setLiveThinking(true)
+    liveUserDraftRef.current = ''
+    liveAssistantDraftRef.current = ''
+    setLiveMessages([])
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error('Este navegador não permite acesso ao microfone. Use Chrome ou Edge em localhost ou em uma conexão HTTPS.')
@@ -1439,7 +1611,7 @@ function MaterialForm({ type, initialMaterial, onCreated, onError, onCancel }: {
       const response = await api.post<{ token: string; modelo: string }>('/api/materials/live-mip-token', {})
       const ai = new GoogleGenAI({
         apiKey: response.token,
-        httpOptions: { apiVersion: 'v1alpha' },
+        httpOptions: { apiVersion: 'v1beta' },
       })
       const session = await ai.live.connect({
         model: response.modelo,
@@ -1448,13 +1620,13 @@ function MaterialForm({ type, initialMaterial, onCreated, onError, onCancel }: {
           inputAudioTranscription: {},
           outputAudioTranscription: {},
           temperature: 0.4,
-          systemInstruction: `Você é um especialista em criação de MIPs (Manuais Internos de Procedimento).
-            Conduza uma entrevista curta e profissional por voz.
-            Faça uma pergunta por vez, começando pelo objetivo e pelo processo.
-            Descubra: objetivo, escopo, responsáveis, recursos, segurança, sequência operacional, critérios de qualidade e registros.
-            Não invente informações. Quando o usuário não souber, registre "[A definir]" no contexto.
-            Confirme ambiguidades e peça exemplos ou detalhes antes de finalizar.
-            Quando todas as informações essenciais estiverem claras, diga em voz alta que o MIP está pronto para ser revisado e peça ao usuário para iniciar a criação.`,
+          systemInstruction: `Você ajuda a pessoa a documentar um procedimento interno (MIP) da empresa dela.
+            Conduza uma entrevista curta, natural e profissional em português do Brasil, fazendo somente uma pergunta por vez.
+            Comece perguntando qual procedimento ela quer documentar e em que contexto ele acontece. Depois, pergunte apenas os detalhes que faltarem: objetivo, etapas, responsáveis, recursos, cuidados de segurança, critérios de qualidade e registros.
+            Mantenha cada pergunta ligada ao procedimento descrito pela pessoa. Não presuma o ramo da empresa e não introduza assuntos, produtos ou serviços que a pessoa não mencionou. Em especial, não pergunte sobre produtos terapêuticos, tratamentos, medicamentos ou saúde, a menos que a própria pessoa diga que isso faz parte do procedimento.
+            Não invente informações. Se um detalhe não for conhecido ou não se aplicar, deixe-o para depois ou marque como [A definir]; não pressione a pessoa a responder.
+            Se a resposta não combinar com o procedimento em discussão, confirme com uma pergunta neutra antes de mudar de assunto.
+            Quando as informações essenciais estiverem claras, resuma brevemente o que entendeu, pergunte se falta algo e, após a confirmação, diga que o MIP está pronto para revisão e que a pessoa pode iniciar a criação.`,
         },
         callbacks: {
           onopen: () => setLiveConnected(true),
@@ -1463,6 +1635,7 @@ function MaterialForm({ type, initialMaterial, onCreated, onError, onCancel }: {
               serverContent?: {
                 inputTranscription?: { text?: string }
                 outputTranscription?: { text?: string }
+                turnComplete?: boolean
                 modelTurn?: { parts?: { inlineData?: { data?: string; mimeType?: string } }[] }
               }
             }
@@ -1470,22 +1643,34 @@ function MaterialForm({ type, initialMaterial, onCreated, onError, onCancel }: {
             if (!content) return
             if (content.inputTranscription?.text) {
               const text = content.inputTranscription.text
-              liveTranscriptRef.current = `${liveTranscriptRef.current}${liveTranscriptRef.current ? ' ' : ''}${text}`
+              const previous = liveUserDraftRef.current
+              const isCumulative = previous.length > 0 && text.startsWith(previous)
+              const transcriptDelta = isCumulative ? text.slice(previous.length) : text
+              const next = isCumulative ? text : `${previous}${previous && !/[\s.,!?;:]$/.test(previous) ? ' ' : ''}${text}`
+              liveUserDraftRef.current = next
+              liveTranscriptRef.current = `${liveTranscriptRef.current}${liveTranscriptRef.current && transcriptDelta && !/[\s.,!?;:]$/.test(liveTranscriptRef.current) ? ' ' : ''}${transcriptDelta}`
               setLiveMessages(current => {
                 const last = current[current.length - 1]
-                return last?.role === 'user'
-                  ? [...current.slice(0, -1), { role: 'user', text: `${last.text}${text}` }]
+                return last?.role === 'user' && !last.text.startsWith('Conversa iniciada.')
+                  ? [...current.slice(0, -1), { role: 'user', text: next }]
                   : [...current, { role: 'user', text }]
               })
             }
             if (content.outputTranscription?.text) {
               const text = content.outputTranscription.text
+              const previous = liveAssistantDraftRef.current
+              const next = text.startsWith(previous) ? text : `${previous}${previous && !/[\s.,!?;:]$/.test(previous) ? ' ' : ''}${text}`
+              liveAssistantDraftRef.current = next
               setLiveMessages(current => {
                 const last = current[current.length - 1]
                 return last?.role === 'assistant'
-                  ? [...current.slice(0, -1), { role: 'assistant', text: `${last.text}${text}` }]
-                  : [...current, { role: 'assistant', text }]
+                  ? [...current.slice(0, -1), { role: 'assistant', text: next }]
+                  : [...current, { role: 'assistant', text: next }]
               })
+            }
+            if (content.turnComplete) {
+              liveUserDraftRef.current = ''
+              liveAssistantDraftRef.current = ''
             }
             for (const part of content.modelTurn?.parts ?? []) {
               if (part.inlineData?.data) void playLivePcm(part.inlineData.data)
@@ -1519,7 +1704,6 @@ function MaterialForm({ type, initialMaterial, onCreated, onError, onCancel }: {
         turns: [{ role: 'user', parts: [{ text: 'Comece a entrevista para criar um novo MIP.' }] }],
         turnComplete: true,
       })
-      setLiveMessages([{ role: 'assistant', text: 'Conectando ao assistente de MIP...' }])
       if (!stream) throw new Error('O microfone não está disponível.')
       const context = new AudioContext({ sampleRate: 16000 })
       liveInputContextRef.current = context
@@ -1563,16 +1747,15 @@ function MaterialForm({ type, initialMaterial, onCreated, onError, onCancel }: {
     setLiveListening(false)
     setLiveConnected(false)
   }
-  function sendLiveText() {
-    const text = liveText.trim()
-    if (!text || !liveSessionRef.current) return
-    liveTranscriptRef.current = `${liveTranscriptRef.current}${liveTranscriptRef.current ? ' ' : ''}${text}`
-    setLiveMessages(current => [...current, { role: 'user', text }])
-    liveSessionRef.current.sendClientContent({
-      turns: [{ role: 'user', parts: [{ text }] }],
-      turnComplete: true,
-    })
-    setLiveText('')
+  function openLiveChatModal() {
+    setLiveChatOpen(true)
+    if (!liveConnected && !liveThinking) {
+      void startLiveMipChat()
+    }
+  }
+  function closeLiveChatModal() {
+    stopLiveMipChat()
+    setLiveChatOpen(false)
   }
   async function createMipFromLiveChat() {
     const chatTranscript = liveMessages
@@ -1668,8 +1851,42 @@ function MaterialForm({ type, initialMaterial, onCreated, onError, onCancel }: {
   }
   const materialName = type === 'POP' ? 'POP' : type === 'MIP' ? 'MIP' : 'ficha técnica'
   const mipPhotosSection = type === 'MIP' ? <section className="mip-photo-section field-wide"><div className="section-heading"><div><p className="eyebrow">Ilustrações do procedimento</p><h3>Fotos do MIP</h3><p>Adicione até 12 fotos e uma legenda para cada etapa ilustrada.</p></div><button className="secondary" type="button" onClick={() => photoInputRef.current?.click()}>Adicionar fotos</button></div><input ref={photoInputRef} className="mip-photo-input" type="file" accept="image/*" multiple onChange={addMipPhotos} /><div className="mip-photo-grid">{form.fotos.map((photo, index) => <div className="mip-photo-card" key={`${photo.nome}-${index}`}><img src={photo.dados} alt={photo.legenda || `Foto ${index + 1}`} /><input className="input" value={photo.legenda} onChange={event => setForm(current => ({ ...current, fotos: current.fotos.map((item, itemIndex) => itemIndex === index ? { ...item, legenda: event.target.value } : item) }))} placeholder={`Legenda da foto ${index + 1}`} /><button className="text-button" type="button" onClick={() => setForm(current => ({ ...current, fotos: current.fotos.filter((_, itemIndex) => itemIndex !== index) }))}>Remover</button></div>)}</div></section> : null
-  const mipLiveChatSection = type === 'MIP' ? <section className="mip-live-chat field-wide"><div className="section-heading"><div><p className="eyebrow">Assistente de voz em tempo real</p><h3>Bate-papo com a IA para criar o MIP</h3><p>A IA fará perguntas, esclarecerá informações e aprimorará o procedimento com você.</p></div>{liveConnected ? <button className="record-button recording" type="button" onClick={stopLiveMipChat}>Encerrar bate-papo</button> : <button className="record-button" type="button" onClick={startLiveMipChat} disabled={liveThinking}>{liveThinking ? 'Conectando...' : 'Iniciar conversa por voz'}</button>}</div>{liveMessages.length > 0 && <div className="mip-chat-messages">{liveMessages.map((message, index) => <div className={`mip-chat-message ${message.role}`} key={index}><strong>{message.role === 'assistant' ? 'Gemini' : 'Você'}</strong><p>{message.text}</p></div>)}</div>}<div className="mip-chat-compose"><input className="input" value={liveText} onChange={event => setLiveText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') sendLiveText() }} placeholder="Ou responda por texto..." /><button className="secondary" type="button" onClick={sendLiveText} disabled={!liveConnected || !liveText.trim()}>Enviar</button></div><div className="form-actions"><span className={liveListening ? 'live-status listening' : 'live-status'}>{liveListening ? '● Microfone conectado' : liveConnected ? 'Conversa ativa' : 'Microfone desligado'}</span><button className="secondary" type="button" onClick={createMipFromLiveChat} disabled={generating || !liveTranscriptRef.current.trim()}>{generating ? 'Criando MIP...' : 'Criar MIP com base no bate-papo'}</button></div></section> : null
-  return <form className="panel material-form" onSubmit={submit}><div className="section-heading"><div><p className="eyebrow">Área administrativa</p><h3>{initialMaterial ? 'Editar' : 'Novo'} {materialName}</h3></div></div>{(type === 'POP' || type === 'MIP') && <section className="pop-ai-capture"><div className="section-heading"><div><p className="eyebrow">Assistente de IA</p><h3>Crie um {materialName} por áudio</h3><p>Grave o procedimento; a transcrição será usada para preencher um rascunho revisável.</p></div><button className={recording ? 'record-button recording' : 'record-button'} type="button" onClick={toggleTranscript}><span className="record-button-icon">{recording ? '■' : '●'}</span>{recording ? 'Parar transcrição' : 'Captar áudio'}</button></div><textarea className="input material-textarea" value={transcript} onChange={event => setTranscript(event.target.value)} rows={4} placeholder="A transcrição do áudio aparecerá aqui. Você também pode colar ou editar o texto." /><div className="form-actions"><button className="secondary" type="button" onClick={generateDocument} disabled={generating || recording || !transcript.trim()}>{generating ? `Criando ${materialName} com IA...` : `Criar ${materialName} através da transcrição`}</button></div></section>}{mipLiveChatSection}{mipPhotosSection}<div className="material-form-grid"><label className="field"><span>Título</span><input className="input" value={form.titulo} onChange={event => update('titulo', event.target.value)} /></label><label className="field"><span>Código</span><input className="input" value={form.codigo} onChange={event => update('codigo', event.target.value)} /></label><label className="field"><span>Categoria</span><input className="input" value={form.categoria} onChange={event => update('categoria', event.target.value)} placeholder={type === 'POP' ? 'Ex.: Higienização' : 'Ex.: Salgados'} /></label>{type === 'FICHA_TECNICA' && <label className="field"><span>Rendimento</span><input className="input" value={form.rendimento} onChange={event => update('rendimento', event.target.value)} placeholder="Ex.: 25 unidades" /></label>}<label className="field field-wide"><span>Descrição</span><input className="input" value={form.descricao} onChange={event => update('descricao', event.target.value)} /></label><label className="field field-wide"><span>{type === 'POP' ? 'Procedimento' : type === 'MIP' ? 'Conteúdo do manual' : 'Especificações'}</span><textarea className="input material-textarea" value={form.conteudo} onChange={event => setForm(current => ({ ...current, conteudo: event.target.value }))} rows={5} /></label>{type === 'FICHA_TECNICA' && <><label className="field field-wide"><span>Ingredientes</span><textarea className="input material-textarea" value={form.ingredientes} onChange={event => update('ingredientes', event.target.value)} rows={4} placeholder="Um ingrediente por linha" /></label><label className="field"><span>Montagem e porcionamento</span><textarea className="input material-textarea" value={form.montagemPorcionamento} onChange={event => update('montagemPorcionamento', event.target.value)} rows={4} /></label><label className="field"><span>Conservação</span><textarea className="input material-textarea" value={form.conservacao} onChange={event => update('conservacao', event.target.value)} rows={4} /></label></>}<label className="field field-wide"><span>Link do documento <small>(opcional)</small></span><input className="input" type="url" value={form.urlDocumento} onChange={event => update('urlDocumento', event.target.value)} placeholder="https://..." /></label></div><div className="form-actions">{onCancel && <button className="secondary" type="button" onClick={onCancel}>Cancelar</button>}<button className="form-submit" type="submit" disabled={saving}>{saving ? 'Salvando...' : initialMaterial ? 'Salvar alterações' : 'Salvar material'} <span>→</span></button></div></form>
+  const mipLiveChatSection = type === 'MIP' ? <section className="mip-live-chat-trigger field-wide"><div className="section-heading"><div><p className="eyebrow">Assistente de voz em tempo real</p><h3>Bate-papo com a IA para criar o MIP</h3><p>A IA fará perguntas, esclarecerá informações e aprimorará o procedimento com você.</p></div><button className="record-button" type="button" onClick={openLiveChatModal}>Iniciar bate-papo por voz</button></div></section> : null
+  const mipLiveChatModal = liveChatOpen ? createPortal(
+    <div className="mip-live-overlay" role="dialog" aria-modal="true" aria-label="Bate-papo com a IA para criar MIP" onMouseDown={event => { if (event.target === event.currentTarget) closeLiveChatModal() }}>
+      <div className="mip-live-modal">
+        <div className="mip-live-modal-head">
+          <div><p className="eyebrow">Assistente de voz em tempo real</p><h3>Bate-papo para criar o MIP</h3></div>
+          <button className="practical-close" type="button" onClick={closeLiveChatModal} aria-label="Fechar bate-papo">×</button>
+        </div>
+        <div className="mip-live-chat-layout">
+          <div className="mip-live-avatar">
+            <video src="/wireframes/Robot_opening_eye_and_mouth_cb4650a0_t0-7.3.mp4" autoPlay loop muted playsInline aria-label="Assistente robô da IA" />
+            <div className="mip-live-avatar-status"><span className={liveListening ? 'live-avatar-dot active' : 'live-avatar-dot'} />{liveListening ? 'Assistente ouvindo' : liveConnected ? 'Assistente conectado' : 'Assistente aguardando'}</div>
+          </div>
+          <div className="mip-live-conversation">
+            <div className="mip-chat-messages" aria-live="polite" aria-label="Conversa por voz com a IA">
+              {liveMessages.length > 0
+                ? liveMessages.map((message, index) => <div className={`mip-chat-message ${message.role}`} key={index}><strong>{message.role === 'assistant' ? 'Gemini' : 'Você'}</strong><p>{message.text}</p></div>)
+                : <div className="mip-chat-empty">Fale para iniciar a conversa. Suas falas e as respostas da IA aparecerão aqui.</div>}
+              <div ref={liveMessagesEndRef} />
+            </div>
+          </div>
+        </div>
+        <div className="mip-live-modal-actions">
+          <span className={liveListening ? 'live-status listening' : 'live-status'}>{liveListening ? '● Microfone conectado' : liveConnected ? 'Conversa ativa' : 'Microfone desligado'}</span>
+          {liveConnected
+            ? <button className="record-button recording" type="button" onClick={stopLiveMipChat}>Encerrar áudio</button>
+            : <button className="record-button" type="button" onClick={startLiveMipChat} disabled={liveThinking}>{liveThinking ? 'Conectando...' : 'Iniciar conversa por voz'}</button>}
+          <button className="primary mip-live-create-button" type="button" onClick={createMipFromLiveChat} disabled={generating || liveMessages.length === 0}>
+            {generating ? 'Criando MIP...' : 'Criar MIP com base na conversa'}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  ) : null
+  return <><form className="panel material-form" onSubmit={submit}><div className="section-heading"><div><p className="eyebrow">Área administrativa</p><h3>{initialMaterial ? 'Editar' : 'Novo'} {materialName}</h3></div></div>{(type === 'POP' || type === 'MIP') && <section className="pop-ai-capture"><div className="section-heading"><div><p className="eyebrow">Assistente de IA</p><h3>Crie um {materialName} por áudio</h3><p>Grave o procedimento; a transcrição será usada para preencher um rascunho revisável.</p></div><button className={recording ? 'record-button recording' : 'record-button'} type="button" onClick={toggleTranscript}><span className="record-button-icon">{recording ? '■' : '●'}</span>{recording ? 'Parar transcrição' : 'Captar áudio'}</button></div><textarea className="input material-textarea" value={transcript} onChange={event => setTranscript(event.target.value)} rows={4} placeholder="A transcrição do áudio aparecerá aqui. Você também pode colar ou editar o texto." /><div className="form-actions"><button className="secondary" type="button" onClick={generateDocument} disabled={generating || recording || !transcript.trim()}>{generating ? `Criando ${materialName} com IA...` : `Criar ${materialName} através da transcrição`}</button></div></section>}{mipLiveChatSection}{mipPhotosSection}<div className="material-form-grid"><label className="field"><span>Título</span><input className="input" value={form.titulo} onChange={event => update('titulo', event.target.value)} /></label><label className="field"><span>Código</span><input className="input" value={form.codigo} onChange={event => update('codigo', event.target.value)} /></label><label className="field"><span>Categoria</span><input className="input" value={form.categoria} onChange={event => update('categoria', event.target.value)} placeholder={type === 'POP' ? 'Ex.: Higienização' : 'Ex.: Salgados'} /></label>{type === 'FICHA_TECNICA' && <label className="field"><span>Rendimento</span><input className="input" value={form.rendimento} onChange={event => update('rendimento', event.target.value)} placeholder="Ex.: 25 unidades" /></label>}<label className="field field-wide"><span>Descrição</span><input className="input" value={form.descricao} onChange={event => update('descricao', event.target.value)} /></label><label className="field field-wide"><span>{type === 'POP' ? 'Procedimento' : type === 'MIP' ? 'Conteúdo do manual' : 'Especificações'}</span><textarea className="input material-textarea" value={form.conteudo} onChange={event => setForm(current => ({ ...current, conteudo: event.target.value }))} rows={5} /></label>{type === 'FICHA_TECNICA' && <><label className="field field-wide"><span>Ingredientes</span><textarea className="input material-textarea" value={form.ingredientes} onChange={event => update('ingredientes', event.target.value)} rows={4} placeholder="Um ingrediente por linha" /></label><label className="field"><span>Montagem e porcionamento</span><textarea className="input material-textarea" value={form.montagemPorcionamento} onChange={event => update('montagemPorcionamento', event.target.value)} rows={4} /></label><label className="field"><span>Conservação</span><textarea className="input material-textarea" value={form.conservacao} onChange={event => update('conservacao', event.target.value)} rows={4} /></label></>}<label className="field field-wide"><span>Link do documento <small>(opcional)</small></span><input className="input" type="url" value={form.urlDocumento} onChange={event => update('urlDocumento', event.target.value)} placeholder="https://..." /></label></div><div className="form-actions">{onCancel && <button className="secondary" type="button" onClick={onCancel}>Cancelar</button>}<button className="form-submit" type="submit" disabled={saving}>{saving ? 'Salvando...' : initialMaterial ? 'Salvar alterações' : 'Salvar material'} <span>→</span></button></div></form>{mipLiveChatModal}</>
 }
 
 function MaterialCard({ material, type, onOpen }: { material: Material; type: 'POP' | 'MIP' | 'FICHA_TECNICA'; onOpen: (material: Material) => void }) {
@@ -1678,18 +1895,19 @@ function MaterialCard({ material, type, onOpen }: { material: Material; type: 'P
 
 function MaterialViewer({ material, type, canManage, onEdit, onBack }: { material: Material; type: 'POP' | 'MIP' | 'FICHA_TECNICA'; canManage: boolean; onEdit: () => void; onBack: () => void }) {
   const isPop = type === 'POP'; const isMip = type === 'MIP'
+  const mipPhotos = Array.isArray(material.fotos) ? material.fotos : []
   return <div className="material-detail" aria-labelledby="material-detail-title">
     <div className="material-detail-header">
-      <div><p className="eyebrow">{isPop ? 'Procedimento operacional padrão' : 'Ficha técnica do produto'}</p><h2 id="material-detail-title">{material.titulo}</h2><Status value="Ativa" /></div>
-      <div className="material-detail-actions">{canManage && <button className="secondary" onClick={onEdit}>Editar {isPop ? 'POP' : isMip ? 'MIP' : 'ficha'}</button>}{material.urlDocumento && <a className="secondary" href={material.urlDocumento} target="_blank" rel="noreferrer">Abrir documento <span>↗</span></a>}<button className="primary" onClick={onBack}>← Voltar para {isPop ? 'POPs' : 'produtos'}</button></div>
+      <div><p className="eyebrow">{isPop ? 'Procedimento operacional padrão' : isMip ? 'Manual interno de procedimento' : 'Ficha técnica do produto'}</p><h2 id="material-detail-title">{material.titulo}</h2><Status value="Ativa" /></div>
+      <div className="material-detail-actions">{canManage && <button className="secondary" onClick={onEdit}>Editar {isPop ? 'POP' : isMip ? 'MIP' : 'ficha'}</button>}{material.urlDocumento && <a className="secondary" href={material.urlDocumento} target="_blank" rel="noreferrer">Abrir documento <span>↗</span></a>}<button className="primary" onClick={onBack}>← Voltar para {isPop ? 'POPs' : isMip ? 'MIPs' : 'produtos'}</button></div>
     </div>
-    <section className="panel material-info-panel"><h3>Informações gerais</h3><div className="material-info-grid">{(!isPop && !isMip) && <MaterialInfo icon="◉" label="Rendimento" value={material.rendimento || 'Não informado'} />}<MaterialInfo icon="⌑" label="Código" value={material.codigo || 'Não informado'} /><MaterialInfo icon="◇" label="Categoria" value={material.categoria || 'Não informada'} /><MaterialInfo icon="◷" label="Versão" value={`v${material.versao}`} /><MaterialInfo icon="▣" label="Tipo" value={isPop ? 'POP' : 'Ficha técnica'} /><MaterialInfo icon="✓" label="Status" value="Ativa" /></div></section>
+    <section className="panel material-info-panel"><h3>Informações gerais</h3><div className="material-info-grid">{(!isPop && !isMip) && <MaterialInfo icon="◉" label="Rendimento" value={material.rendimento || 'Não informado'} />}<MaterialInfo icon="⌑" label="Código" value={material.codigo || 'Não informado'} /><MaterialInfo icon="◇" label="Categoria" value={material.categoria || 'Não informada'} /><MaterialInfo icon="◷" label="Versão" value={`v${material.versao}`} /><MaterialInfo icon="▣" label="Tipo" value={isPop ? 'POP' : isMip ? 'MIP' : 'Ficha técnica'} /><MaterialInfo icon="✓" label="Status" value="Ativa" /></div></section>
     <div className="material-detail-grid">
       <section className="panel material-detail-card"><h3>{isPop ? 'Objetivo do procedimento' : 'Descrição do produto'}</h3><div className="material-detail-icon">{isPop ? '◎' : '♨'}</div><p>{material.descricao || 'Nenhuma descrição informada.'}</p></section>
       <section className="panel material-detail-card"><h3>{isPop ? 'Modo de fazer' : 'Especificações técnicas'}</h3><div className="material-detail-icon">{isPop ? '☷' : '≡'}</div><div className="material-detail-content">{material.conteudo || 'Nenhum conteúdo informado.'}</div></section>
       {(!isPop && !isMip) && <><section className="panel material-detail-card"><h3>Ingredientes</h3><div className="material-detail-icon">♧</div><div className="material-detail-content">{material.ingredientes || 'Nenhum ingrediente informado.'}</div></section><section className="panel material-detail-card"><h3>Montagem e porcionamento</h3><div className="material-detail-icon">⚖</div><div className="material-detail-content">{material.montagemPorcionamento || 'Nenhuma informação de montagem e porcionamento.'}</div></section><section className="panel material-detail-card"><h3>Conservação</h3><div className="material-detail-icon">▣</div><div className="material-detail-content">{material.conservacao || 'Nenhuma informação de conservação.'}</div></section></>}
     </div>
-    {isMip && material.fotos && material.fotos.length > 0 && <section className="panel mip-photo-viewer"><h3>Fotos do MIP</h3><div className="mip-photo-view-grid">{material.fotos.map((photo, index) => <figure key={`${photo.nome}-${index}`}><img src={photo.dados} alt={photo.legenda || `Foto ${index + 1}`} />{photo.legenda && <figcaption>{photo.legenda}</figcaption>}</figure>)}</div></section>}<section className="panel material-observations"><div className="material-detail-icon">✎</div><div><h3>Observações</h3><p>{material.urlDocumento ? 'Consulte também o documento completo para mais informações.' : 'Nenhuma observação adicional informada.'}</p></div></section>
+    {isMip && mipPhotos.length > 0 && <section className="panel mip-photo-viewer"><h3>Fotos do MIP</h3><div className="mip-photo-view-grid">{mipPhotos.map((photo, index) => <figure key={`${photo.nome}-${index}`}><img src={photo.dados} alt={photo.legenda || `Foto ${index + 1}`} />{photo.legenda && <figcaption>{photo.legenda}</figcaption>}</figure>)}</div></section>}<section className="panel material-observations"><div className="material-detail-icon">✎</div><div><h3>Observações</h3><p>{material.urlDocumento ? 'Consulte também o documento completo para mais informações.' : 'Nenhuma observação adicional informada.'}</p></div></section>
   </div>
 }
 

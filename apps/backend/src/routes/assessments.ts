@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { Atribuicao, AvaliacaoPratica, AvaliacaoQuiz, Cargo, EmpresaUsuario, Trilha, Usuario } from '../models/index.js'
+import { Atribuicao, Avaliacao, AvaliacaoPratica, AvaliacaoQuiz, Cargo, EmpresaUsuario, Material, Trilha, Usuario } from '../models/index.js'
 import { requireAuth, requireCompany, requireRole } from '../auth/middleware.js'
 import { asyncHandler } from '../utils/async-handler.js'
 
@@ -157,6 +157,49 @@ router.get('/mine', requireAuth, requireCompany, asyncHandler(async (request, re
     order: [['criadoEm', 'DESC'], ['id', 'DESC']],
   })
   response.json(assessments.map(serializeAssessment))
+}))
+
+router.get('/progress', requireAuth, requireCompany, asyncHandler(async (request, response) => {
+  const empresaId = BigInt(request.auth!.empresaId!)
+  const usuarioId = BigInt(request.auth!.sub)
+  const [quizzes, knowledgeChecks, managerFeedback] = await Promise.all([
+    AvaliacaoQuiz.findAll({ where: { empresaId, usuarioId }, order: [['criadoEm', 'ASC'], ['id', 'ASC']] }),
+    Avaliacao.findAll({ where: { empresaId, usuarioId }, order: [['criadoEm', 'ASC'], ['id', 'ASC']] }),
+    AvaliacaoPratica.findAll({ where: { empresaId, usuarioId }, include: [{ model: Usuario, as: 'avaliador', attributes: ['id', 'nome'] }], order: [['criadoEm', 'ASC'], ['id', 'ASC']] }),
+  ])
+
+  const trainingIds = [...new Set([
+    ...knowledgeChecks.map(item => String(item.trilhaId)),
+    ...quizzes.map(item => item.trilhaId).filter((id): id is string => Boolean(id)),
+    ...managerFeedback.map(item => item.trilhaId).filter((id): id is string => Boolean(id)),
+  ].filter(id => /^\d+$/.test(id)))]
+  const materialIds = [...new Set(knowledgeChecks.map(item => String(item.materialId)))]
+  const [trainings, materials] = await Promise.all([
+    trainingIds.length ? Trilha.findAll({ where: { empresaId, id: trainingIds.map(id => BigInt(id)) } }) : Promise.resolve([]),
+    materialIds.length ? Material.findAll({ where: { empresaId, id: materialIds.map(id => BigInt(id)) } }) : Promise.resolve([]),
+  ])
+  const trainingTitles = new Map(trainings.map(item => [String(item.id), item.titulo]))
+  const materialTitles = new Map(materials.map(item => [String(item.id), item.titulo]))
+
+  response.json({
+    quizzes: quizzes.map(item => ({
+      id: String(item.id), courseId: item.trilhaId, courseTitle: trainingTitles.get(item.trilhaId ?? '') ?? item.trilhaTitulo,
+      score: item.pontuacao, submittedAt: item.criadoEm.toISOString(), passed: item.aprovado,
+    })),
+    knowledgeChecks: knowledgeChecks.map(item => ({
+      id: String(item.id), courseId: String(item.trilhaId), courseTitle: trainingTitles.get(String(item.trilhaId)) ?? 'Treinamento',
+      lesson: materialTitles.get(String(item.materialId)) ?? 'Aula', score: Number(item.pontuacao), answer: item.transcricao,
+      response: parseJsonValue(item.resultado), submittedAt: item.criadoEm.toISOString(),
+    })),
+    managerFeedback: managerFeedback.map(item => {
+      const evaluator = item.get('avaliador') as Usuario | null
+      return {
+        id: String(item.id), courseId: item.trilhaId, courseTitle: trainingTitles.get(item.trilhaId ?? '') ?? item.trilhaTitulo,
+        score: item.pontuacao, feedback: item.observacoes, criteria: parseJsonValue(item.itens), evaluator: evaluator?.nome ?? null,
+        submittedAt: item.criadoEm.toISOString(), passed: item.aprovado,
+      }
+    }),
+  })
 }))
 
 router.get('/collaborators/:usuarioId/trainings', requireAuth, requireCompany, requireRole(['ADMIN', 'GESTOR']), asyncHandler(async (request, response) => {

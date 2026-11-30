@@ -1,13 +1,67 @@
 import { Router } from 'express'
 import { Op } from 'sequelize'
 import { sequelize } from '../database/sequelize.js'
-import { Atribuicao, Avaliacao, EmpresaUsuario, Material, Progresso, Trilha, TrilhaMaterial, Video } from '../models/index.js'
+import { Atribuicao, Avaliacao, AvaliacaoQuiz, EmpresaUsuario, Material, Notificacao, Progresso, Trilha, TrilhaMaterial, Usuario, Video } from '../models/index.js'
 import { requireAuth, requireCompany, requireRole } from '../auth/middleware.js'
 import { asyncHandler } from '../utils/async-handler.js'
 import { avaliarConhecimento } from '../services/avaliacaoIA.js'
 
 const router = Router()
 const creatorRoles = ['ADMIN', 'GESTOR', 'INSTRUTOR'] as const
+
+router.get('/certificates/team', requireAuth, requireCompany, requireRole(['ADMIN']), asyncHandler(async (request, response) => {
+  const empresaId = BigInt(request.auth!.empresaId!)
+  const assignments = await Atribuicao.findAll({
+    where: { empresaId, status: { [Op.in]: ['PENDENTE', 'EM_ANDAMENTO', 'CONCLUIDA'] } },
+    include: [
+      { model: EmpresaUsuario, as: 'vinculo', required: true, where: { status: 'ATIVO' }, include: [{ model: Usuario, as: 'usuario', required: true, attributes: ['id', 'nome', 'email'] }] },
+      { model: Trilha, as: 'trilha', required: true, where: { ativa: true }, include: [{ model: Material, as: 'materiais', required: false, where: { empresaId, tipo: 'VIDEO', ativo: true }, through: { attributes: [] } }] },
+    ],
+  })
+  if (!assignments.length) {
+    response.json([])
+    return
+  }
+
+  const assignmentIds = assignments.map(assignment => assignment.id)
+  const progressItems = await Progresso.findAll({ where: { empresaId, atribuicaoId: { [Op.in]: assignmentIds }, status: 'CONCLUIDO' } })
+  const progressByAssignment = new Map<string, Progresso[]>()
+  for (const item of progressItems) {
+    const key = String(item.atribuicaoId)
+    progressByAssignment.set(key, [...(progressByAssignment.get(key) ?? []), item])
+  }
+
+  const assessments = await AvaliacaoQuiz.findAll({ where: { empresaId, pontuacao: { [Op.gte]: 90 } }, order: [['criadoEm', 'DESC']] })
+  const assessmentKeys = new Set(assessments.map(item => `${item.usuarioId}:${item.trilhaId ?? ''}`))
+  const certificates = assignments.flatMap(assignment => {
+    const training = assignment.get('trilha') as Trilha | null
+    const membership = assignment.get('vinculo') as (EmpresaUsuario & { Usuario?: Usuario | null }) | null
+    const user = membership?.get('usuario') as Usuario | null
+    const materials = (training?.get('materiais') as Material[] | undefined) ?? []
+    const completed = progressByAssignment.get(String(assignment.id)) ?? []
+    if (!training || !user || !materials.length || completed.length < materials.length
+      || !assessmentKeys.has(`${user.id}:${training.id}`)) return []
+
+    const completedAt = completed.reduce<Date | null>((latest, item) => {
+      const date = item.concluidoEm ? new Date(item.concluidoEm) : null
+      return date && (!latest || date > latest) ? date : latest
+    }, null)
+    if (!completedAt) return []
+    const expiresAt = new Date(completedAt)
+    expiresAt.setUTCDate(expiresAt.getUTCDate() + (training.validadeCertificadoDias ?? 365))
+    return [{
+      id: `${assignment.id}`,
+      collaborator: user.nome,
+      email: user.email,
+      training: training.titulo,
+      completedAt: completedAt.toISOString(),
+      expiresAt: expiresAt.toISOString(),
+      validityDays: training.validadeCertificadoDias ?? 365,
+    }]
+  })
+  certificates.sort((left, right) => left.expiresAt.localeCompare(right.expiresAt))
+  response.json(certificates)
+}))
 
 function youtubeId(value: unknown) {
   const input = String(value ?? '').trim()
@@ -116,18 +170,21 @@ async function saveLessonProgress(trilhaId: bigint, materialId: bigint, empresaI
 }
 
 async function getTrainingProgress(trilhaId: bigint, empresaId: bigint, usuarioId: bigint, totalLessons: number) {
-  if (!totalLessons) return { progress: 0, status: 'Pendente' }
+  if (!totalLessons) return { progress: 0, status: 'Pendente', completedAt: null }
 
   const assignment = await getOrCreateAssignment(trilhaId, empresaId, usuarioId)
-  if (!assignment) return { progress: 0, status: 'Pendente' }
+  if (!assignment) return { progress: 0, status: 'Pendente', completedAt: null }
 
-  const completedLessons = await Progresso.count({
-    where: { empresaId, atribuicaoId: assignment.id, status: 'CONCLUIDO' },
-  })
+  const where = { empresaId, atribuicaoId: assignment.id, status: 'CONCLUIDO' as const }
+  const completedLessons = await Progresso.count({ where })
+  const completedAt = completedLessons === totalLessons
+    ? await Progresso.max('concluidoEm', { where }) as Date | null
+    : null
   const progress = Math.min(100, Math.round((completedLessons / totalLessons) * 100))
   return {
     progress,
     status: progress >= 100 ? 'Concluído' : progress > 0 ? 'Em andamento' : 'Pendente',
+    completedAt: completedAt ? new Date(completedAt).toISOString() : null,
   }
 }
 
@@ -140,9 +197,11 @@ async function serializeTraining(training: Trilha, empresaId: bigint, usuarioId:
     area: training.area ?? '',
     progress: trainingProgress.progress,
     status: trainingProgress.status,
+    completedAt: trainingProgress.completedAt,
     description: training.descricao ?? '',
     instructor: training.instrutor ?? '',
     duration: training.duracao ?? '',
+    certificateValidityDays: training.validadeCertificadoDias ?? 365,
     videos: materials.map((material, index) => {
       const video = getVideo(material)
       return {
@@ -185,10 +244,15 @@ router.post('/', requireAuth, requireCompany, requireRole([...creatorRoles]), as
   const description = String(request.body?.description ?? '').trim()
   const instructor = String(request.body?.instructor ?? '').trim()
   const duration = String(request.body?.duration ?? '').trim()
+  const certificateValidityDays = Number(request.body?.certificateValidityDays ?? 365)
   const videos = Array.isArray(request.body?.videos) ? request.body.videos : []
   const quiz = request.body?.quiz === undefined ? null : parseQuiz(request.body.quiz)
   if (!title || !area || !description || !instructor || !duration) {
     response.status(400).json({ message: 'Informe nome, área, descrição, instrutor e carga horária.' })
+    return
+  }
+  if (!Number.isInteger(certificateValidityDays) || certificateValidityDays < 1 || certificateValidityDays > 36500) {
+    response.status(400).json({ message: 'A validade do certificado deve ser de 1 a 36500 dias.' })
     return
   }
   if (videos.some((video: unknown) => !video || typeof video !== 'object' || !String((video as { title?: unknown }).title ?? '').trim() || !youtubeId((video as { youtubeId?: unknown }).youtubeId))) {
@@ -209,6 +273,7 @@ router.post('/', requireAuth, requireCompany, requireRole([...creatorRoles]), as
       descricao: description,
       instrutor: instructor,
       duracao: duration,
+      validadeCertificadoDias: certificateValidityDays,
       quiz,
       obrigatoria: false,
       ativa: true,
@@ -238,6 +303,11 @@ router.post('/', requireAuth, requireCompany, requireRole([...creatorRoles]), as
         obrigatorio: true,
       }, { transaction })
     }
+    await Notificacao.create({
+      empresaId,
+      titulo: 'Novo treinamento',
+      mensagem: `O treinamento "${title}" foi adicionado à plataforma.`,
+    }, { transaction })
     return created
   })
 
@@ -345,9 +415,14 @@ router.put('/:id', requireAuth, requireCompany, requireRole([...creatorRoles]), 
   const description = String(request.body?.description ?? '').trim()
   const instructor = String(request.body?.instructor ?? '').trim()
   const duration = String(request.body?.duration ?? '').trim()
+  const certificateValidityDays = Number(request.body?.certificateValidityDays ?? 365)
   const videos = Array.isArray(request.body?.videos) ? request.body.videos : []
   if (!title || !area || !description || !instructor || !duration) {
     response.status(400).json({ message: 'Informe nome, área, descrição, instrutor e carga horária.' })
+    return
+  }
+  if (!Number.isInteger(certificateValidityDays) || certificateValidityDays < 1 || certificateValidityDays > 36500) {
+    response.status(400).json({ message: 'A validade do certificado deve ser de 1 a 36500 dias.' })
     return
   }
   const empresaId = BigInt(request.auth!.empresaId!)
@@ -367,18 +442,21 @@ router.put('/:id', requireAuth, requireCompany, requireRole([...creatorRoles]), 
   }
 
   await sequelize.transaction(async transaction => {
-    await training.update({ titulo: title, area, descricao: description, instrutor: instructor, duracao: duration, quiz }, { transaction })
+    await training.update({ titulo: title, area, descricao: description, instrutor: instructor, duracao: duration, validadeCertificadoDias: certificateValidityDays, quiz }, { transaction })
     const currentMaterials = (training.get('materiais') as (Material & { Video?: Video | null })[] | undefined) ?? []
     const currentLinks = await TrilhaMaterial.findAll({ where: { empresaId, trilhaId: training.id }, transaction })
     const linksByMaterialId = new Map(currentLinks.map(link => [String(link.materialId), link]))
+    const usedMaterialIds = new Set<string>()
     await Promise.all(currentLinks.map(link => link.update({ ordem: link.ordem + 100000 }, { transaction })))
     for (const [index, rawVideo] of videos.entries()) {
       const video = rawVideo as { materialId?: string; title: string; duration?: string; youtubeId: string; transcript?: string }
       const submittedYoutubeId = youtubeId(video.youtubeId)
-      const current = (video.materialId ? currentMaterials.find(item => String(item.id) === video.materialId) : undefined)
-        ?? currentMaterials.find(item => youtubeId(getVideo(item)?.url) === submittedYoutubeId)
-        ?? currentMaterials[index]
+      const current = (video.materialId
+        ? currentMaterials.find(item => String(item.id) === video.materialId && !usedMaterialIds.has(String(item.id)))
+        : undefined)
+        ?? currentMaterials.find(item => !usedMaterialIds.has(String(item.id)) && youtubeId(getVideo(item)?.url) === submittedYoutubeId)
       if (current) {
+        usedMaterialIds.add(String(current.id))
         await current.update({ titulo: String(video.title).trim() }, { transaction })
         const currentVideo = getVideo(current)
         if (currentVideo) {
@@ -391,6 +469,19 @@ router.put('/:id', requireAuth, requireCompany, requireRole([...creatorRoles]), 
         await Video.create({ materialId: material.id, url: submittedYoutubeId, duracaoSegundos: parseDuration(video.duration), transcricao: String(video.transcript ?? '').trim() || null }, { transaction })
         await TrilhaMaterial.create({ empresaId, trilhaId: training.id, materialId: material.id, ordem: index + 1, obrigatorio: true }, { transaction })
       }
+    }
+
+    const removedLinks = currentLinks.filter(link => !usedMaterialIds.has(String(link.materialId)))
+    if (removedLinks.length) {
+      const removedLinkIds = removedLinks.map(link => link.id)
+      await Progresso.destroy({
+        where: { empresaId, trilhaMaterialId: { [Op.in]: removedLinkIds } },
+        transaction,
+      })
+      await TrilhaMaterial.destroy({
+        where: { empresaId, id: { [Op.in]: removedLinkIds } },
+        transaction,
+      })
     }
   })
 

@@ -7,6 +7,7 @@ import authRoutes from './routes/auth.js'
 import collaboratorRoutes from './routes/collaborators.js'
 import materialRoutes from './routes/materials.js'
 import historyRoutes from './routes/history.js'
+import notificationRoutes from './routes/notifications.js'
 import trainingRoutes from './routes/trainings.js'
 import { env } from './config/env.js'
 
@@ -31,6 +32,7 @@ app.use('/api/assessments', assessmentRoutes)
 app.use('/api/admin/collaborators', collaboratorRoutes)
 app.use('/api/materials', materialRoutes)
 app.use('/api/history', historyRoutes)
+app.use('/api/notifications', notificationRoutes)
 app.use('/api/trainings', trainingRoutes)
 
 async function ensureAssessmentTables() {

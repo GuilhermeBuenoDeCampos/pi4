@@ -9,6 +9,7 @@ export class Trilha extends Model<InferAttributes<Trilha>, InferCreationAttribut
   declare area: string | null
   declare instrutor: string | null
   declare duracao: string | null
+  declare validadeCertificadoDias: number
   declare quiz: unknown
   declare obrigatoria: CreationOptional<boolean>
   declare ativa: CreationOptional<boolean>
@@ -23,6 +24,7 @@ Trilha.init({
   area: { type: DataTypes.STRING(120), allowNull: true },
   instrutor: { type: DataTypes.STRING(200), allowNull: true },
   duracao: { type: DataTypes.STRING(60), allowNull: true },
+  validadeCertificadoDias: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false, defaultValue: 365, field: 'validade_certificado_dias' },
   quiz: { type: DataTypes.JSON, allowNull: true },
   obrigatoria: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   ativa: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },

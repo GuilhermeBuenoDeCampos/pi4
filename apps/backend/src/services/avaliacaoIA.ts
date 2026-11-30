@@ -1,10 +1,10 @@
-import { GoogleGenAI } from '@google/genai'
+import { GoogleGenAI, Modality } from '@google/genai'
 
 const MAX_TRANSCRIPT_LENGTH = 100_000
-const MAX_GEMINI_ATTEMPTS = 2
+const MAX_GEMINI_ATTEMPTS = 4
 const geminiModels = [
-  process.env.GEMINI_MODEL ?? 'gemini-3.5-flash-lite',
-  process.env.GEMINI_FALLBACK_MODEL ?? 'gemini-2.5-flash',
+  process.env.GEMINI_MODEL ?? 'gemini-4-hydrogen',
+  process.env.GEMINI_FALLBACK_MODEL ?? 'gemini-3.5-flash-lite',
 ]
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
@@ -12,7 +12,7 @@ const ai = new GoogleGenAI({
 
 const liveAi = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: { apiVersion: 'v1alpha' },
+  httpOptions: { apiVersion: 'v1beta' },
 })
 
 type Evaluation = {
@@ -38,6 +38,18 @@ function isTemporaryGeminiError(error: unknown): boolean {
   return candidate.status === 503
     || (typeof candidate.message === 'string'
       && (candidate.message.includes('"code":503') || candidate.message.includes('"status":"UNAVAILABLE"')))
+}
+
+function isUnavailableGeminiModelError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false
+
+  const candidate = error as { status?: unknown; code?: unknown; message?: unknown }
+  const message = typeof candidate.message === 'string' ? candidate.message : ''
+  return candidate.status === 404
+    || candidate.code === 404
+    || message.includes('"code":404')
+    || message.includes('"status":"NOT_FOUND"')
+    || message.includes('no longer available')
 }
 
 function getErrorMessage(error: unknown): string {
@@ -107,6 +119,10 @@ export async function avaliarConhecimento(
         response = await ai.models.generateContent(request)
         break
       } catch (error) {
+        if (isUnavailableGeminiModelError(error)) {
+          lastTemporaryError = error
+          break
+        }
         if (!isTemporaryGeminiError(error)) {
           throw new Error(`Erro ao consultar o Gemini (${model}): ${getErrorMessage(error)}`)
         }
@@ -197,6 +213,10 @@ async function gerarDocumento(transcricao: string, tipo: 'POP' | 'MIP'): Promise
         })
         break
       } catch (error) {
+        if (isUnavailableGeminiModelError(error)) {
+          lastTemporaryError = error
+          break
+        }
         if (!isTemporaryGeminiError(error)) {
           throw new Error(`Erro ao consultar o Gemini (${model}): ${getErrorMessage(error)}`)
         }
@@ -282,7 +302,7 @@ export async function criarTokenLiveMip(): Promise<{ token: string; modelo: stri
     throw new Error('GEMINI_API_KEY não está configurada.')
   }
 
-  const modelo = process.env.GEMINI_LIVE_MODEL ?? 'gemini-2.5-flash-native-audio-preview-09-2025'
+  const modelo = process.env.GEMINI_LIVE_MODEL ?? 'gemini-3.8-live'
   const agora = new Date()
   const result = await liveAi.authTokens.create({
     config: {
@@ -291,6 +311,9 @@ export async function criarTokenLiveMip(): Promise<{ token: string; modelo: stri
       newSessionExpireTime: new Date(agora.getTime() + 60 * 1000).toISOString(),
       liveConnectConstraints: {
         model: modelo,
+        config: {
+          responseModalities: [Modality.AUDIO],
+        },
       },
     },
   })
