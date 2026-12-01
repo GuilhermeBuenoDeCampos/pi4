@@ -10,7 +10,6 @@ import historyRoutes from './routes/history.js'
 import kpisRoutes from './routes/kpis.js'
 import notificationRoutes from './routes/notifications.js'
 import trainingRoutes from './routes/trainings.js'
-import dashboardRoutes from './routes/dashboard.js'
 import { env } from './config/env.js'
 
 const app = express()
@@ -22,7 +21,6 @@ app.get('/api/health', (_request, response) => {
   response.json({ status: 'ok', service: 'infinity-code-api', uptimeSeconds: Math.round(process.uptime()) })
 })
 
-app.use('/api/dashboard', dashboardRoutes)
 app.use('/api/auth', authRoutes)
 app.use('/api/assessments', assessmentRoutes)
 app.use('/api/admin/collaborators', collaboratorRoutes)

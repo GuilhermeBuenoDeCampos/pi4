@@ -14,7 +14,7 @@ import { AdminKpisPage } from './pages/AdminKpisPage'
 import { AdminConsolePage } from './pages/AdminConsolePage'
 import { api, ApiError } from './lib/api'
 
-type Page = 'landing' | 'dashboard' | 'admin-dashboard' | 'trainings' | 'course' | 'progress' | 'assessments' | 'certificates' | 'team-certificates' | 'admin-console' | 'admin-kpis' | 'notifications' | 'profile' | 'products' | 'pops' | 'mips' | 'history' | 'collaborators' | 'team-assessments'
+type Page = 'landing' | 'dashboard' | 'trainings' | 'course' | 'progress' | 'assessments' | 'certificates' | 'team-certificates' | 'admin-console' | 'admin-kpis' | 'notifications' | 'profile' | 'products' | 'pops' | 'mips' | 'history' | 'collaborators' | 'team-assessments'
 
 const managerNavItems: { id: Page; label: string; icon: string }[] = [
   { id: 'admin-kpis', label: 'Indicadores (KPIs)', icon: '◫' },
@@ -23,7 +23,6 @@ const managerNavItems: { id: Page; label: string; icon: string }[] = [
 ]
 
 const adminNavItems: { id: Page; label: string; icon: string }[] = [
-  { id: 'admin-dashboard', label: 'Dashboard', icon: '▣' },
   { id: 'admin-console', label: 'Administração', icon: '▦' },
   { id: 'team-certificates', label: 'Validade dos certificados', icon: '◷' },
 ]
@@ -639,7 +638,6 @@ function PlatformApp({ initialPage = 'landing' }: { initialPage?: Page }) {
         {page === 'landing' && <Landing go={go} />}
         {page !== 'dashboard' && page !== 'landing' && <Topbar title={pageTitle(page, selectedCourse?.title)} />}
         {page === 'dashboard' && <Dashboard go={go} openCourse={openCourse} courses={courses} />}
-        {page === 'admin-dashboard' && activeCompany?.papel === 'ADMIN' && <AdminDashboard />}
         {page === 'trainings' && <Trainings go={go} notify={notify} openCourse={openCourse} courses={courses} setCourses={setCourses} canCreate={canEditTrainings} canEdit={canEditTrainings} />}
         {page === 'course' && selectedCourse && <CourseDetail course={selectedCourse} go={go} notify={notify} canEdit={canEditTrainings} onProgress={refreshCourses} onUpdate={async updated => { const saved = await saveTraining(updated); setCourses(current => current.map(item => item.id === saved.id ? saved : item)); notify('Treinamento atualizado com sucesso.') }} onBack={() => setPage('trainings')} />}
         {page === 'progress' && <Progress courses={courses} />}
@@ -662,7 +660,7 @@ function PlatformApp({ initialPage = 'landing' }: { initialPage?: Page }) {
 }
 
 function pageTitle(page: Page, courseTitle?: string) {
-  const titles: Record<Page, string> = { landing: 'Infinity Code', dashboard: 'Dashboard do funcionário', 'admin-dashboard': 'Dashboard da gestão', trainings: 'Meus treinamentos', course: courseTitle ?? 'Detalhes do curso', progress: 'Meu progresso', assessments: 'Avaliações', certificates: 'Certificados', 'team-certificates': 'Validade dos certificados', 'admin-console': 'Console administrativo', 'admin-kpis': 'Indicadores de desempenho', notifications: 'Notificações', profile: 'Meu perfil', products: 'Fichas técnicas dos produtos', pops: 'Selecionar POP', mips: 'Manuais internos de procedimento', history: 'Histórico de visualizações', collaborators: 'Colaboradores', 'team-assessments': 'Avaliação dos colaboradores' }
+  const titles: Record<Page, string> = { landing: 'Infinity Code', dashboard: 'Dashboard do funcionário', trainings: 'Meus treinamentos', course: courseTitle ?? 'Detalhes do curso', progress: 'Meu progresso', assessments: 'Avaliações', certificates: 'Certificados', 'team-certificates': 'Validade dos certificados', 'admin-console': 'Console administrativo', 'admin-kpis': 'Indicadores de desempenho', notifications: 'Notificações', profile: 'Meu perfil', products: 'Fichas técnicas dos produtos', pops: 'Selecionar POP', mips: 'Manuais internos de procedimento', history: 'Histórico de visualizações', collaborators: 'Colaboradores', 'team-assessments': 'Avaliação dos colaboradores' }
   return titles[page]
 }
 
@@ -724,34 +722,6 @@ function Topbar({ title, subtitle }: { title: string; subtitle?: string }) {
   const { user } = useAuth()
   const userName = user?.nome ?? 'João da Silva'
   return <header className="topbar"><div><h1>{title}</h1>{subtitle && <p>{subtitle}</p>}</div><div className="user-chip">{user?.fotoUrl ? <img className="avatar avatar-image" src={user.fotoUrl} alt="" /> : <span className="avatar">{initials(userName)}</span>}<strong>{userName}</strong><span className="chevron">⌄</span></div></header>
-}
-
-type AdminKpi = { key: string; label: string; value: number; format: 'number' | 'percent' | 'score'; detail?: string }
-
-function AdminDashboard() {
-  const [kpis, setKpis] = useState<AdminKpi[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    api.get<{ kpis: AdminKpi[] }>('/api/dashboard/admin')
-      .then(data => setKpis(data.kpis))
-      .catch(err => setError(err instanceof ApiError ? err.message : 'Não foi possível carregar o dashboard.'))
-      .finally(() => setLoading(false))
-  }, [])
-
-  const formatValue = (kpi: AdminKpi) => {
-    if (kpi.format === 'percent') return `${kpi.value}%`
-    if (kpi.format === 'score') return kpi.value.toFixed(1)
-    return String(kpi.value)
-  }
-
-  return <div className="admin-dashboard-page">
-    <div className="page-intro"><div><p className="eyebrow">Visão gerencial</p><h2>Dashboard da gestão</h2><p>Acompanhe os principais indicadores de treinamento, avaliação e conformidade da empresa.</p></div></div>
-    {error && <div className="form-alert material-alert">{error}</div>}
-    {loading ? <section className="panel material-empty">Carregando indicadores...</section>
-      : <div className="admin-kpi-grid">{kpis.map(kpi => <article className="panel admin-kpi-card" key={kpi.key}><small>{kpi.label}</small><strong>{formatValue(kpi)}</strong><span className="muted">{kpi.detail ?? (kpi.format === 'percent' ? 'Percentual' : kpi.format === 'score' ? 'Nota média' : 'Total')}</span></article>)}</div>}
-  </div>
 }
 
 function Dashboard({ go, openCourse, courses }: { go: (page: Page) => void; openCourse: (id: string) => void; courses: Course[] }) {
