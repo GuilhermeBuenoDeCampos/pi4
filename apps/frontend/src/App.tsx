@@ -624,16 +624,18 @@ function PlatformApp({ initialPage = 'landing' }: { initialPage?: Page }) {
     navigate('/login', true)
   }
 
-  if (page === 'admin-console' && activeCompany?.papel === 'ADMIN') {
+  const isSuperadmin = !!user?.superadmin
+  if (page === 'admin-console' && isSuperadmin) {
     return <>
       <AdminConsolePage notify={notify} onBack={() => navigate('/dashboard')} />
       {toast && <div className="toast">{toast}</div>}
     </>
   }
+  if (page === 'admin-console') return <Redirect to="/dashboard" />
 
   return (
     <div className="app-shell">
-      {page !== 'landing' && <Sidebar page={page} go={go} canManage={canManage} isAdmin={activeCompany?.papel === 'ADMIN'} onLogout={handleLogout} />}
+      {page !== 'landing' && <Sidebar page={page} go={go} canManage={canManage} onLogout={handleLogout} />}
       <main className={page === 'dashboard' ? 'main-content dashboard-content' : page === 'landing' ? 'landing-content' : 'main-content'}>
         {page === 'landing' && <Landing go={go} />}
         {page !== 'dashboard' && page !== 'landing' && <Topbar title={pageTitle(page, selectedCourse?.title)} />}
@@ -705,8 +707,10 @@ function Benefit({ icon, title, text }: { icon: string; title: string; text: str
   return <div className="benefit-item"><span className="benefit-icon">{icon}</span><div><h3>{title}</h3><p>{text}</p></div></div>
 }
 
-function Sidebar({ page, go, canManage, isAdmin, onLogout }: { page: Page; go: (page: Page) => void; canManage: boolean; isAdmin: boolean; onLogout: () => void }) {
-  const items = [...navItems, ...(canManage ? managerNavItems : []), ...(isAdmin ? adminNavItems : [])]
+function Sidebar({ page, go, canManage, onLogout }: { page: Page; go: (page: Page) => void; canManage: boolean; onLogout: () => void }) {
+  const { user } = useAuth()
+  const isSuperadmin = !!user?.superadmin
+  const items = [...navItems, ...(canManage ? managerNavItems : []), ...(isSuperadmin ? adminNavItems : [])]
   return <aside className="sidebar">
     <div className="brand">INFINITY<br /><span>CODE</span></div>
     <nav>{items.map(item => <button key={item.id} className={page === item.id ? 'nav-item active' : 'nav-item'} onClick={() => go(item.id)}><span className="nav-icon">{item.icon}</span>{item.label}</button>)}</nav>
@@ -1986,7 +1990,8 @@ function AppRouter() {
   if (!user) return <Redirect to="/login" />
 
   if (pathname === '/superadmin' || pathname === '/superadmin/dashboard') {
-    return <SuperAdminApp key={pathname} pathname={pathname} />
+    if (!user?.superadmin) return <Redirect to="/dashboard" />
+    return <PlatformApp key={pathname} initialPage="admin-console" />
   }
 
   if (!activeCompany && companies.length > 1) return <Redirect to="/select-company" />
@@ -2001,7 +2006,10 @@ function AppRouter() {
     return <PlatformApp key={pathname} initialPage="admin-kpis" />
   }
 
-  if (pathname === '/admin/console') return <Redirect to="/superadmin" />
+  if (pathname === '/admin/console') {
+    if (!user?.superadmin) return <Redirect to="/dashboard" />
+    return <Redirect to="/superadmin" />
+  }
 
   return <PlatformApp key={pathname} initialPage="dashboard" />
 }

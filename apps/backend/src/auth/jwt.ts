@@ -11,6 +11,7 @@ export type TokenPayload = {
   nome: string
   empresaId?: string
   papel?: Papel
+  superadmin?: boolean
   tipo: TokenType
 }
 

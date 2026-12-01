@@ -25,6 +25,14 @@ export function requireAuth(request: Request, response: Response, next: NextFunc
   }
 }
 
+
+export function requireSuperadmin(request: Request, response: Response, next: NextFunction) {
+  if (!request.auth?.superadmin) {
+    response.status(403).json({ message: 'Acesso restrito ao superadmin.' })
+    return
+  }
+  next()
+}
 export function requireCompany(request: Request, response: Response, next: NextFunction) {
   if (!request.auth?.empresaId) {
     response.status(400).json({ message: 'Selecione uma empresa para continuar.' })

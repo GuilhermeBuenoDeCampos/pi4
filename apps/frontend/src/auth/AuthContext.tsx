@@ -19,6 +19,7 @@ type AuthContextValue = {
   activeCompany: ApiCompany | null
   loading: boolean
   canManage: boolean
+  isSuperadmin: boolean
   login: (email: string, senha: string) => Promise<LoginDestination>
   selectCompany: (empresaId: string) => Promise<ApiCompany>
   updateProfile: (data: { nome: string; telefone: string; fotoUrl?: string | null }) => Promise<ApiUser>
@@ -77,6 +78,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(data.user)
     setCompanies(data.companies)
 
+    if (data.user.superadmin) {
+      if (data.companies.length === 1) await selectCompany(data.companies[0].id)
+      return 'dashboard'
+    }
+
     if (data.companies.length === 1) {
       await selectCompany(data.companies[0].id)
       return 'dashboard'
@@ -110,6 +116,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     activeCompany,
     loading,
     canManage: activeCompany?.papel === 'ADMIN' || activeCompany?.papel === 'GESTOR',
+    isSuperadmin: !!user?.superadmin,
     login,
     selectCompany,
     updateProfile,

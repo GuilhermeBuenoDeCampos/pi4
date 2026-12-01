@@ -8,6 +8,7 @@ export class Usuario extends Model<InferAttributes<Usuario>, InferCreationAttrib
   declare telefone: string | null
   declare fotoUrl: string | null
   declare senhaHash: string
+  declare superadmin: CreationOptional<boolean>
   declare ativo: CreationOptional<boolean>
   declare criadoEm: CreationOptional<Date>
   declare atualizadoEm: CreationOptional<Date>
@@ -20,6 +21,7 @@ Usuario.init({
   telefone: { type: DataTypes.STRING(20), allowNull: true },
   fotoUrl: { type: DataTypes.TEXT('long'), allowNull: true, field: 'foto_url' },
   senhaHash: { type: DataTypes.STRING(255), allowNull: false, field: 'senha_hash' },
+  superadmin: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   ativo: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
   criadoEm: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW, field: 'criado_em' },
   atualizadoEm: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW, field: 'atualizado_em' },

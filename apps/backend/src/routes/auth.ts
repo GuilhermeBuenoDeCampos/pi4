@@ -49,6 +49,7 @@ function usuarioPublico(usuario: Usuario) {
     email: usuario.email,
     telefone: usuario.telefone,
     fotoUrl: usuario.fotoUrl,
+    superadmin: !!usuario.superadmin,
   }
 }
 
@@ -79,14 +80,14 @@ router.post('/login', asyncHandler(async (request, response) => {
     return
   }
 
-  const base = { sub: String(usuario.id), email: usuario.email, nome: usuario.nome }
+  const base = { sub: String(usuario.id), email: usuario.email, nome: usuario.nome, superadmin: !!usuario.superadmin }
 
   response.json({
     user: usuarioPublico(usuario),
     companies,
     accessToken: signAccessToken(base),
     refreshToken: signRefreshToken(base),
-    requiresCompanySelection: companies.length > 1,
+    requiresCompanySelection: !usuario.superadmin && companies.length > 1,
   })
 }))
 
@@ -190,6 +191,7 @@ router.post('/select-company', requireAuth, asyncHandler(async (request, respons
     sub: request.auth!.sub,
     email: request.auth!.email,
     nome: request.auth!.nome,
+    superadmin: !!request.auth!.superadmin,
     empresaId: String(vinculo.empresaId),
     papel: vinculo.papel,
   }
@@ -256,10 +258,12 @@ router.post('/refresh', asyncHandler(async (request, response) => {
 
   try {
     const payload = verifyToken(refreshToken, 'refresh')
+    const usuario = await Usuario.findByPk(payload.sub)
     const base = {
       sub: payload.sub,
       email: payload.email,
       nome: payload.nome,
+      superadmin: !!usuario?.superadmin,
       empresaId: payload.empresaId,
       papel: payload.papel,
     }

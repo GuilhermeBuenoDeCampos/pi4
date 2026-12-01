@@ -10,6 +10,7 @@ import { asyncHandler } from '../utils/async-handler.js'
 
 const router = Router()
 const papeis: Papel[] = ['ADMIN', 'GESTOR', 'INSTRUTOR', 'COLABORADOR']
+function podeGerenciarPapel(request: any, papel: Papel) { return !!request.auth?.superadmin || papel !== 'ADMIN' }
 
 function normalizeEmail(value: unknown) {
   return String(value ?? '').trim().toLowerCase()
@@ -18,11 +19,19 @@ function normalizeEmail(value: unknown) {
 router.get(
   '/',
   requireAuth,
-  requireCompany,
-  requireRole(['ADMIN', 'GESTOR']),
   asyncHandler(async (request, response) => {
+    const isSuperadmin = !!request.auth?.superadmin
+    const empresaIdParam = String(request.query?.empresaId ?? '').trim()
+    let empresaId: bigint | undefined
+    if (isSuperadmin) {
+      if (/^\d+$/.test(empresaIdParam)) empresaId = BigInt(empresaIdParam)
+    } else {
+      if (!request.auth?.empresaId) { response.status(400).json({ message: 'Selecione uma empresa para continuar.' }); return }
+      if (!request.auth?.papel || !['ADMIN', 'GESTOR'].includes(request.auth.papel)) { response.status(403).json({ message: 'Sem permissão.' }); return }
+      empresaId = BigInt(request.auth.empresaId)
+    }
     const vinculos = await EmpresaUsuario.findAll({
-      where: { empresaId: BigInt(request.auth!.empresaId!), status: ['ATIVO', 'CONVIDADO'] },
+      where: { ...(empresaId ? { empresaId } : {}), status: ['ATIVO', 'CONVIDADO'] },
       include: [
         { model: Usuario, as: 'usuario', attributes: ['id', 'nome', 'email', 'telefone', 'fotoUrl'] },
         { model: Cargo, as: 'cargo', attributes: ['id', 'nome'] },
@@ -206,6 +215,10 @@ router.put(
     }
 
     await usuario.update({ nome, telefone })
+    if (!podeGerenciarPapel(request, papel)) {
+      response.status(403).json({ message: 'Apenas superadmin pode atribuir papel ADMIN.' })
+      return
+    }
     await vinculo.update({ cargoId, papel })
 
     response.json({

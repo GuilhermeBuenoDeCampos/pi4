@@ -8,6 +8,7 @@ export type ApiUser = {
   email: string
   telefone: string | null
   fotoUrl: string | null
+  superadmin?: boolean
 }
 
 export type ApiCompany = {

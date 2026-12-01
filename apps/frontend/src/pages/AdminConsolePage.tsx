@@ -276,7 +276,7 @@ export function AdminConsolePage({ notify, onBack }: { notify: (message: string)
       setLoading(true)
       setLoadError('')
       const results = await Promise.allSettled([
-        api.get<KpiResponse>('/api/admin/kpis'),
+        api.get<KpiResponse>('/api/admin/kpis?scope=global'),
         api.get<Collaborator[]>('/api/admin/collaborators'),
         api.get<HealthResponse>('/api/health'),
       ])

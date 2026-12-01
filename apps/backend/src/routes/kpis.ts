@@ -4,7 +4,7 @@ import {
   Atribuicao, AvaliacaoPratica, AvaliacaoQuiz, Empresa, EmpresaUsuario,
   HistoricoVisualizacao, Material, Notificacao, Progresso, Trilha, Usuario,
 } from '../models/index.js'
-import { requireAuth, requireCompany, requireRole } from '../auth/middleware.js'
+import { requireAuth } from '../auth/middleware.js'
 import { asyncHandler } from '../utils/async-handler.js'
 
 type Kpi = {
@@ -58,9 +58,9 @@ function practicalItems(value: unknown): { status?: string }[] {
   return Array.isArray(value) ? value as { status?: string }[] : []
 }
 
-async function certificateNumbers(empresaId: bigint, expiresSoon: Date) {
+async function certificateNumbers(empresaId: bigint | undefined, expiresSoon: Date) {
   const assignments = await Atribuicao.findAll({
-    where: { empresaId, status: { [Op.in]: ['PENDENTE', 'EM_ANDAMENTO', 'CONCLUIDA'] } },
+    where: { ...(empresaId ? { empresaId } : {}), status: { [Op.in]: ['PENDENTE', 'EM_ANDAMENTO', 'CONCLUIDA'] } },
     include: [
       {
         model: EmpresaUsuario,
@@ -74,7 +74,7 @@ async function certificateNumbers(empresaId: bigint, expiresSoon: Date) {
         as: 'trilha',
         required: true,
         where: { ativa: true },
-        include: [{ model: Material, as: 'materiais', required: false, where: { empresaId, tipo: 'VIDEO', ativo: true }, through: { attributes: [] } }],
+        include: [{ model: Material, as: 'materiais', required: false, where: { ...(empresaId ? { empresaId } : {}), tipo: 'VIDEO', ativo: true }, through: { attributes: [] } }],
       },
     ],
   })
@@ -83,13 +83,13 @@ async function certificateNumbers(empresaId: bigint, expiresSoon: Date) {
 
   const assignmentIds = assignments.map(assignment => assignment.id)
   const progressRows = await Progresso.findAll({
-    where: { empresaId, atribuicaoId: { [Op.in]: assignmentIds }, status: 'CONCLUIDO' },
+    where: { ...(empresaId ? { empresaId } : {}), atribuicaoId: { [Op.in]: assignmentIds }, status: 'CONCLUIDO' },
     attributes: ['atribuicaoId', 'concluidoEm'],
     raw: true,
   }) as unknown as { atribuicaoId: bigint | string | number; concluidoEm: Date | null }[]
   const approvedKeys = new Set(
     (await AvaliacaoQuiz.findAll({
-      where: { empresaId, pontuacao: { [Op.gte]: 90 } },
+      where: { ...(empresaId ? { empresaId } : {}), pontuacao: { [Op.gte]: 90 } },
       attributes: ['usuarioId', 'trilhaId'],
       raw: true,
     }) as unknown as { usuarioId: bigint | string | number; trilhaId: string | null }[])
@@ -136,10 +136,23 @@ async function certificateNumbers(empresaId: bigint, expiresSoon: Date) {
 router.get(
   '/',
   requireAuth,
-  requireCompany,
-  requireRole(['ADMIN', 'GESTOR']),
   asyncHandler(async (request, response) => {
-    const empresaId = BigInt(request.auth!.empresaId!)
+    const isSuperadmin = !!request.auth?.superadmin
+    if (!isSuperadmin) {
+      if (!request.auth?.empresaId) {
+        response.status(400).json({ message: 'Selecione uma empresa para continuar.' })
+        return
+      }
+      if (!request.auth?.papel || !['ADMIN', 'GESTOR'].includes(request.auth.papel)) {
+        response.status(403).json({ message: 'Você não tem permissão para esta ação.' })
+        return
+      }
+    }
+    const empresaIdParam = String(request.query?.empresaId ?? '').trim()
+    const empresaId = isSuperadmin
+      ? (/^\d+$/.test(empresaIdParam) ? BigInt(empresaIdParam) : undefined)
+      : BigInt(request.auth!.empresaId!)
+    const scope = empresaId ? { empresaId } : {}
     const now = new Date()
     const expiresSoon = new Date(now)
     expiresSoon.setUTCDate(expiresSoon.getUTCDate() + 30)
@@ -149,28 +162,28 @@ router.get(
       pendingAssignments, runningAssignments, doneAssignments,
       notifications, materialViews,
     ] = await Promise.all([
-      EmpresaUsuario.count({ where: { empresaId, status: 'ATIVO' } }),
-      EmpresaUsuario.count({ where: { empresaId, status: 'CONVIDADO' } }),
-      Trilha.count({ where: { empresaId, ativa: true } }),
-      Atribuicao.count({ where: { empresaId, status: 'PENDENTE' } }),
-      Atribuicao.count({ where: { empresaId, status: 'EM_ANDAMENTO' } }),
-      Atribuicao.count({ where: { empresaId, status: 'CONCLUIDA' } }),
-      Notificacao.count({ where: { empresaId } }),
-      HistoricoVisualizacao.count({ where: { empresaId } }),
+      EmpresaUsuario.count({ where: { ...scope, status: 'ATIVO' } }),
+      EmpresaUsuario.count({ where: { ...scope, status: 'CONVIDADO' } }),
+      Trilha.count({ where: { ...scope, ativa: true } }),
+      Atribuicao.count({ where: { ...scope, status: 'PENDENTE' } }),
+      Atribuicao.count({ where: { ...scope, status: 'EM_ANDAMENTO' } }),
+      Atribuicao.count({ where: { ...scope, status: 'CONCLUIDA' } }),
+      Notificacao.count({ where: scope }),
+      HistoricoVisualizacao.count({ where: scope }),
     ])
 
     const progressRows = await Progresso.findAll({
-      where: { empresaId },
+      where: scope,
       attributes: ['percentual'],
       raw: true,
     }) as unknown as { percentual: number }[]
     const quizzes = await AvaliacaoQuiz.findAll({
-      where: { empresaId },
+      where: scope,
       attributes: ['pontuacao', 'aprovado', 'criadoEm'],
       raw: true,
     }) as unknown as { pontuacao: number; aprovado: boolean; criadoEm: Date }[]
     const practicals = await AvaliacaoPratica.findAll({
-      where: { empresaId },
+      where: scope,
       attributes: ['pontuacao', 'aprovado', 'itens', 'criadoEm'],
       raw: true,
     }) as unknown as { pontuacao: number; aprovado: boolean; itens: unknown; criadoEm: Date }[]
@@ -214,11 +227,11 @@ router.get(
     activityStart.setUTCDate(activityStart.getUTCDate() - 29)
 
     const [recentViews, recentQuizzes, recentPracticals, recentMembers, recentNotifications] = await Promise.all([
-      HistoricoVisualizacao.findAll({ where: { empresaId, visualizadoEm: { [Op.gte]: activityStart } }, attributes: ['usuarioId', 'visualizadoEm'], raw: true }) as unknown as { usuarioId: bigint | string | number; visualizadoEm: Date }[],
-      AvaliacaoQuiz.findAll({ where: { empresaId, criadoEm: { [Op.gte]: activityStart } }, attributes: ['usuarioId', 'criadoEm'], raw: true }) as unknown as { usuarioId: bigint | string | number; criadoEm: Date }[],
-      AvaliacaoPratica.findAll({ where: { empresaId, criadoEm: { [Op.gte]: activityStart } }, attributes: ['usuarioId', 'criadoEm'], raw: true }) as unknown as { usuarioId: bigint | string | number; criadoEm: Date }[],
-      EmpresaUsuario.findAll({ where: { empresaId }, include: [{ model: Usuario, as: 'usuario', attributes: ['nome'] }], order: [['dataEntrada', 'DESC']], limit: 8 }),
-      Notificacao.findAll({ where: { empresaId }, order: [['criadoEm', 'DESC']], limit: 8 }),
+      HistoricoVisualizacao.findAll({ where: { ...scope, visualizadoEm: { [Op.gte]: activityStart } }, attributes: ['usuarioId', 'visualizadoEm'], raw: true }) as unknown as { usuarioId: bigint | string | number; visualizadoEm: Date }[],
+      AvaliacaoQuiz.findAll({ where: { ...scope, criadoEm: { [Op.gte]: activityStart } }, attributes: ['usuarioId', 'criadoEm'], raw: true }) as unknown as { usuarioId: bigint | string | number; criadoEm: Date }[],
+      AvaliacaoPratica.findAll({ where: { ...scope, criadoEm: { [Op.gte]: activityStart } }, attributes: ['usuarioId', 'criadoEm'], raw: true }) as unknown as { usuarioId: bigint | string | number; criadoEm: Date }[],
+      EmpresaUsuario.findAll({ where: scope, include: [{ model: Usuario, as: 'usuario', attributes: ['nome'] }], order: [['dataEntrada', 'DESC']], limit: 8 }),
+      Notificacao.findAll({ where: scope, order: [['criadoEm', 'DESC']], limit: 8 }),
     ])
 
     const activityByDay = new Map<string, Set<string>>()
@@ -276,7 +289,7 @@ router.get(
       { label: 'Pendentes', value: pendingAssignments, color: '#d6a033' },
       { label: 'Em andamento', value: runningAssignments, color: '#3d8cc4' },
       { label: 'Concluídas', value: doneAssignments, color: '#1a7f78' },
-      { label: 'Canceladas', value: await Atribuicao.count({ where: { empresaId, status: 'CANCELADA' } }), color: '#b9c2c1' },
+      { label: 'Canceladas', value: await Atribuicao.count({ where: { ...scope, status: 'CANCELADA' } }), color: '#b9c2c1' },
     ]
 
     const scoreDistribution: ChartBar[] = [
@@ -306,8 +319,8 @@ router.get(
     }))
 
     const [assignmentRows, trilhaRows] = await Promise.all([
-      Atribuicao.findAll({ where: { empresaId }, attributes: ['trilhaId'], raw: true }) as unknown as { trilhaId: bigint | string | number }[],
-      Trilha.findAll({ where: { empresaId }, attributes: ['id', 'titulo', 'area'], raw: true }) as unknown as { id: bigint | string | number; titulo: string; area: string | null }[],
+      Atribuicao.findAll({ where: scope, attributes: ['trilhaId'], raw: true }) as unknown as { trilhaId: bigint | string | number }[],
+      Trilha.findAll({ where: scope, attributes: ['id', 'titulo', 'area'], raw: true }) as unknown as { id: bigint | string | number; titulo: string; area: string | null }[],
     ])
     const assignmentsByTrilha = new Map<string, number>()
     for (const row of assignmentRows) {
@@ -345,16 +358,14 @@ router.get(
     response.json({
       updatedAt: now.toISOString(),
       kpis,
-      ...(request.auth?.papel === 'ADMIN' ? {
-        platform: {
-          totalCompanies,
-          activeCompanies,
-          averageCollaboratorsPerCompany,
-          mips: mipRows.length,
-          knowledgeTests: knowledgeTestRows.length,
-        },
-        charts: platformCharts,
-      } : { charts: baseCharts }),
+      platform: {
+        totalCompanies,
+        activeCompanies,
+        averageCollaboratorsPerCompany,
+        mips: mipRows.length,
+        knowledgeTests: knowledgeTestRows.length,
+      },
+      charts: platformCharts,
       metrics: { activeUsers30d: activeUserIds.size },
       auditActions,
       engagement: { materialViews, notifications },
