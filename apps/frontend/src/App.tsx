@@ -1969,7 +1969,7 @@ function AppRouter() {
   if (loading) return <Splash />
 
   if (pathname === '/login') {
-    if (user) return <Redirect to={activeCompany ? '/dashboard' : '/select-company'} />
+    if (user) return <Redirect to={user.superadmin ? '/select-company' : activeCompany ? '/dashboard' : '/select-company'} />
     return <LoginPage />
   }
   if (pathname === '/register') {
@@ -1994,7 +1994,8 @@ function AppRouter() {
     return <PlatformApp key={pathname} initialPage="admin-console" />
   }
 
-  if (!activeCompany && companies.length > 1) return <Redirect to="/select-company" />
+  if (user?.superadmin && !activeCompany && pathname !== '/superadmin' && pathname !== '/superadmin/dashboard') return <Redirect to="/select-company" />
+  if (!activeCompany && companies.length > 1 && !user?.superadmin) return <Redirect to="/select-company" />
 
   if (pathname === '/admin/collaborators/new') {
     if (!canManage) return <Redirect to="/dashboard" />

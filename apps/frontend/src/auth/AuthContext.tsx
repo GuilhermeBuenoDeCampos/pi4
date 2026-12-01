@@ -79,8 +79,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setCompanies(data.companies)
 
     if (data.user.superadmin) {
-      if (data.companies.length === 1) await selectCompany(data.companies[0].id)
-      return 'dashboard'
+      setActiveCompany(null)
+      return 'select-company'
     }
 
     if (data.companies.length === 1) {

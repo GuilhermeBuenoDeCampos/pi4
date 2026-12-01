@@ -18,6 +18,7 @@ export function SelectCompanyPage() {
   const { user, companies, selectCompany, logout } = useAuth()
   const [selecting, setSelecting] = useState('')
   const [error, setError] = useState('')
+  const isSuperadmin = !!user?.superadmin
 
   async function handleSelect(company: ApiCompany) {
     setError('')
