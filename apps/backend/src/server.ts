@@ -14,7 +14,25 @@ import { env } from './config/env.js'
 
 const app = express()
 
-app.use(cors())
+const allowedOrigins = [
+  'https://aimetric.com.br',
+  'https://www.aimetric.com.br',
+  'http://localhost:5173',
+  'http://localhost:3333',
+]
+
+app.use(cors({
+  origin: (origin, callback) => {
+    if (!origin || allowedOrigins.includes(origin) || origin.endsWith('.aimetric.com.br')) {
+      callback(null, true)
+      return
+    }
+    callback(new Error('Origem não permitida pelo CORS.'))
+  },
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+  optionsSuccessStatus: 204,
+}))
 app.use(express.json({ limit: '20mb' }))
 
 app.get('/api/health', (_request, response) => {
